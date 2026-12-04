@@ -99,7 +99,7 @@ impl Panel {
     pub fn tick(&mut self, startup: bool) -> bool {
         let now = Instant::now();
         let step = if self.animations {
-            now.duration_since(self.last_tick).as_secs_f32() / 0.12
+            now.duration_since(self.last_tick).as_secs_f32() / crate::theme::HOVER_SECONDS
         } else {
             1.0
         };

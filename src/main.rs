@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
 mod config;
+mod controllers;
 mod drivers;
 mod hid;
 mod panel;

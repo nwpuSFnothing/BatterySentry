@@ -1,0 +1,19 @@
+pid,name,family,interface,report,steps,level_at,collection
+0x1B65,ROG Harpe Ace Mini,0,2,0,false,5,-1
+0x1C0E,ROG Keris II Origin,0,2,0,false,5,-1
+0x1D4E,ROG Keris II Origin KJP,0,2,0,false,5,-1
+0x1A94,ROG Harpe Ace Aim Lab Edition,0,2,0,false,5,-1
+0x1AD7,ROG Strix Impact III Wireless,0,2,0,false,5,-1
+0x1A72,ROG Gladius III Aimpoint,0,2,0,false,5,-1
+0x1A68,ROG Keris Wireless Aimpoint,0,2,0,false,5,-1
+0x1A6A,ROG Keris Wireless Aimpoint,0,2,0,false,5,-1
+0x1B1A,ROG Keris II Ace,0,2,0,false,5,-1
+0x1B18,ROG Keris II Ace,0,2,0,false,5,-1
+0x1B68,ROG Harpe Ace Extreme,0,2,0,false,5,-1
+0x1B69,ROG Harpe Ace Extreme,0,2,0,false,5,-1
+0x1A85,ROG Azoth,1,2,0,false,6,-1
+0x1B42,ROG Azoth Extreme,1,2,0,false,6,-1
+0x1CF1,ROG Azoth Extreme SE,1,2,0,false,6,-1
+0x1AB0,ROG Strix Scope II 96 Wireless,1,2,0,false,6,-1
+0x1B7A,ROG Strix Scope II 96 RX Wireless,1,2,0,false,6,-1
+0x1B06,ROG Falchion RX Low Profile,1,2,0,false,11,-1

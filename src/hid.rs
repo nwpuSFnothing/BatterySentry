@@ -1,9 +1,4 @@
-//! Separate overlapped reader/writer. Pending buffers live until completed cancellation.
-//!
-//! Feature/Input Report operations and standard HID battery reading were adapted from
-//! MoFeng2223/BrimDeck 89b93972f4c0bf57e9b8a14ceff1515b30f9c1d6 and modified for
-//! BatterySentry. Those portions are subject to Apache-2.0 and applicable upstream
-//! notices; see THIRD_PARTY_NOTICES.md and licenses/. The existing transport is retained.
+//! Overlapped HID transport. Each request owns its buffers until completed cancellation.
 use crate::win::{Handle, error, wide};
 use std::{
     io,
@@ -35,12 +30,68 @@ pub struct Interface {
 }
 #[derive(Debug, Clone)]
 pub struct BatteryFeature {
-    pub report: u8,
-    pub page: u16,
-    pub usage: u16,
-    pub link: u16,
-    pub min: i32,
-    pub max: i32,
+    report_id: u8,
+    usage_page: u16,
+    usage: u16,
+    link: u16,
+    range: std::ops::RangeInclusive<i32>,
+}
+struct Descriptor(PHIDP_PREPARSED_DATA);
+impl Drop for Descriptor {
+    fn drop(&mut self) {
+        // SAFETY: exclusively owns the preparsed data returned by HidD_GetPreparsedData.
+        unsafe { HidD_FreePreparsedData(self.0) };
+    }
+}
+impl Descriptor {
+    fn load(handle: HANDLE) -> io::Result<Self> {
+        let mut data = 0;
+        // SAFETY: the handle remains open; ownership of the returned allocation moves to Self.
+        if unsafe { HidD_GetPreparsedData(handle, &mut data) } {
+            Ok(Self(data))
+        } else {
+            Err(error("Read HID descriptor"))
+        }
+    }
+    fn batteries(&self, count: u16) -> Vec<BatteryFeature> {
+        let mut values = vec![HIDP_VALUE_CAPS::default(); usize::from(count)];
+        let mut length = count;
+        // SAFETY: allocated capacity matches length and self owns a valid descriptor.
+        if unsafe { HidP_GetValueCaps(HidP_Feature, values.as_mut_ptr(), &mut length, self.0) }
+            != HIDP_STATUS_SUCCESS
+        {
+            return Vec::new();
+        }
+        values
+            .into_iter()
+            .take(usize::from(length))
+            .filter_map(|caps| {
+                // SAFETY: IsRange selects the initialized union variant.
+                let usage = unsafe {
+                    if caps.IsRange {
+                        caps.Anonymous.Range.UsageMin
+                    } else {
+                        caps.Anonymous.NotRange.Usage
+                    }
+                };
+                // RemainingCapacity (0x66) is NOT necessarily a percentage; do not normalize it.
+                if !matches!(
+                    (caps.UsagePage, usage),
+                    (6, 0x20) | (0x0d, 0x3b) | (0x85, 0x65)
+                ) || caps.LogicalMax <= caps.LogicalMin
+                {
+                    return None;
+                }
+                Some(BatteryFeature {
+                    report_id: caps.ReportID,
+                    usage_page: caps.UsagePage,
+                    usage,
+                    link: caps.LinkCollection,
+                    range: caps.LogicalMin..=caps.LogicalMax,
+                })
+            })
+            .collect()
+    }
 }
 struct DeviceSet(HDEVINFO);
 impl Drop for DeviceSet {
@@ -64,6 +115,9 @@ fn open(path: &str, access: u32, flags: u32) -> io::Result<Handle> {
     }
 }
 pub fn enumerate() -> io::Result<Vec<Interface>> {
+    enumerate_matching(|_, _| true)
+}
+pub fn enumerate_matching(accept: impl Fn(u16, u16) -> bool) -> io::Result<Vec<Interface>> {
     // SAFETY: sized output structures and aligned buffers with explicit byte capacities.
     unsafe {
         let mut guid = GUID::from_u128(0);
@@ -123,6 +177,18 @@ pub fn enumerate() -> io::Result<Vec<Interface>> {
             let chars = std::slice::from_raw_parts(path_ptr, capacity);
             let len = chars.iter().position(|c| *c == 0).unwrap_or(capacity);
             let path = String::from_utf16_lossy(&chars[..len]);
+            let hardware = path.to_ascii_lowercase();
+            let id = |tag: &str| {
+                hardware
+                    .find(tag)
+                    .and_then(|start| hardware.get(start + tag.len()..start + tag.len() + 4))
+                    .and_then(|hex| u16::from_str_radix(hex, 16).ok())
+            };
+            if let (Some(vid), Some(pid)) = (id("vid_"), id("pid_"))
+                && !accept(vid, pid)
+            {
+                continue;
+            }
             if let Ok(iface) = inspect(&path) {
                 out.push(iface);
             }
@@ -141,45 +207,12 @@ fn inspect(path: &str) -> io::Result<Interface> {
         if !HidD_GetAttributes(h.raw(), &mut a) {
             return Err(error("HID attributes"));
         }
-        let mut prep = 0;
-        if !HidD_GetPreparsedData(h.raw(), &mut prep) {
-            return Err(error("HID descriptor"));
-        }
+        let descriptor = Descriptor::load(h.raw())?;
         let mut caps = HIDP_CAPS::default();
-        let status = HidP_GetCaps(prep, &mut caps);
-        let mut battery_features = Vec::new();
-        if status == HIDP_STATUS_SUCCESS && caps.NumberFeatureValueCaps > 0 {
-            let mut count = caps.NumberFeatureValueCaps;
-            let mut values = vec![HIDP_VALUE_CAPS::default(); usize::from(count)];
-            if HidP_GetValueCaps(HidP_Feature, values.as_mut_ptr(), &mut count, prep)
-                == HIDP_STATUS_SUCCESS
-            {
-                for c in values.iter().take(usize::from(count)) {
-                    let usage = if c.IsRange {
-                        c.Anonymous.Range.UsageMin
-                    } else {
-                        c.Anonymous.NotRange.Usage
-                    };
-                    if matches!(
-                        (c.UsagePage, usage),
-                        (6, 0x20) | (0x0d, 0x3b) | (0x85, 0x65 | 0x66)
-                    ) {
-                        battery_features.push(BatteryFeature {
-                            report: c.ReportID,
-                            page: c.UsagePage,
-                            usage,
-                            link: c.LinkCollection,
-                            min: c.LogicalMin,
-                            max: c.LogicalMax,
-                        });
-                    }
-                }
-            }
-        }
-        HidD_FreePreparsedData(prep);
-        if status != HIDP_STATUS_SUCCESS {
+        if HidP_GetCaps(descriptor.0, &mut caps) != HIDP_STATUS_SUCCESS {
             return Err(io::Error::other("Invalid HID capabilities"));
         }
+        let battery_features = descriptor.batteries(caps.NumberFeatureValueCaps);
         let mut product = [0u16; 256];
         HidD_GetProductString(
             h.raw(),
@@ -211,144 +244,143 @@ pub struct Transport {
     input_len: usize,
 }
 impl Transport {
-    pub fn battery_feature(
-        &self,
-        path: &str,
-        feature: &BatteryFeature,
-        length: usize,
-    ) -> io::Result<Option<u8>> {
-        let report = self.get_feature(feature.report, length)?;
-        let handle = open(path, 0, 0)?;
-        // SAFETY: preparsed data belongs to this handle and is freed after the HID parser returns;
-        // the report buffer is immutable and valid for its explicit length.
-        unsafe {
-            let mut prep = 0;
-            if !HidD_GetPreparsedData(handle.raw(), &mut prep) {
-                return Err(error("HID battery descriptor"));
-            }
-            let mut value = 0;
-            let status = HidP_GetUsageValue(
-                HidP_Feature,
-                feature.page,
-                feature.link,
-                feature.usage,
-                &mut value,
-                prep,
-                report.as_ptr(),
-                report.len() as u32,
-            );
-            HidD_FreePreparsedData(prep);
-            if status != HIDP_STATUS_SUCCESS {
-                return Ok(None);
-            }
-            let min = i64::from(feature.min);
-            let max = if feature.max > feature.min {
-                i64::from(feature.max)
-            } else {
-                min + 100
-            };
-            let value = i64::from(value);
-            Ok((min..=max).contains(&value).then(|| {
-                (((value - min) as f64 * 100.0 / (max - min) as f64).round_ties_even()) as u8
-            }))
+    /// Uses a descriptor-defined charge percentage, never an arbitrary capacity field.
+    pub fn battery_percent(&self, i: &Interface) -> io::Result<Option<u8>> {
+        if i.battery_features.is_empty() {
+            return Ok(None);
         }
+        let handle = open(&i.path, 0, 0)?;
+        let descriptor = Descriptor::load(handle.raw())?;
+        for usage in &i.battery_features {
+            let report = self.get_feature(usage.report_id, usize::from(i.feature_len))?;
+            let mut raw = 0;
+            // SAFETY: descriptor and report belong to this HID collection and remain alive.
+            let status = unsafe {
+                HidP_GetUsageValue(
+                    HidP_Feature,
+                    usage.usage_page,
+                    usage.link,
+                    usage.usage,
+                    &mut raw,
+                    descriptor.0,
+                    report.as_ptr(),
+                    report.len() as u32,
+                )
+            };
+            if status != HIDP_STATUS_SUCCESS {
+                continue;
+            }
+            let value = i64::from(raw);
+            let low = i64::from(*usage.range.start());
+            let high = i64::from(*usage.range.end());
+            if value >= low && value <= high {
+                return Ok(Some(
+                    (((value - low) * 100 + (high - low) / 2) / (high - low)) as u8,
+                ));
+            }
+        }
+        Ok(None)
     }
-    /// Opens an additional protocol collection, including input-only and feature-only interfaces.
+
+    /// Input-only collections do not require write access. Feature-only collections may open with access 0.
     pub fn open_collection(i: &Interface) -> io::Result<Self> {
-        let reader = open(&i.path, GENERIC_READ, FILE_FLAG_OVERLAPPED)
-            .or_else(|_| open(&i.path, 0, FILE_FLAG_OVERLAPPED))?;
+        let reader = open(
+            &i.path,
+            if i.input_len == 0 { 0 } else { GENERIC_READ },
+            FILE_FLAG_OVERLAPPED,
+        )
+        .or_else(|_| open(&i.path, 0, FILE_FLAG_OVERLAPPED))?;
         let writer = open(&i.path, GENERIC_READ | GENERIC_WRITE, FILE_FLAG_OVERLAPPED)
             .or_else(|_| open(&i.path, 0, FILE_FLAG_OVERLAPPED))?;
         Self::from_handles(reader, writer, usize::from(i.input_len))
     }
 
-    /// Uses the interrupt output channel; legacy validated drivers retain their control-pipe writes.
-    pub fn write_interrupt(&self, buffer: &[u8]) -> io::Result<()> {
-        let mut ov = OVERLAPPED {
+    /// Executes one operation; the existing finish() owns cancellation/completion discipline.
+    fn transfer(&self, ioctl: Option<u32>, input: &[u8], output: &mut [u8]) -> io::Result<u32> {
+        let mut overlapped = OVERLAPPED {
             hEvent: self.event.raw(),
             ..Default::default()
         };
-        let mut count = 0;
-        // SAFETY: buffer and OVERLAPPED remain alive through completion or completed cancellation.
+        let mut transferred = 0;
+        // SAFETY: buffers and OVERLAPPED live through finish, including cancellation.
+        // Input and output are distinct allocations. This transport runs sequentially on its owner thread.
         unsafe {
             ResetEvent(self.event.raw());
-            if WriteFile(
-                self.writer.raw(),
-                buffer.as_ptr(),
-                buffer.len() as u32,
-                &mut count,
-                &mut ov,
-            ) == 0
-            {
-                if GetLastError() != ERROR_IO_PENDING {
-                    return Err(error("Write receiver report"));
-                }
-                count = self
-                    .finish(self.writer.raw(), &mut ov, Duration::from_millis(500))?
-                    .ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::TimedOut, "Receiver write timed out")
-                    })?;
+            let completed = match ioctl {
+                Some(code) => DeviceIoControl(
+                    self.writer.raw(),
+                    code,
+                    input.as_ptr().cast(),
+                    input.len() as u32,
+                    if output.is_empty() {
+                        ptr::null_mut()
+                    } else {
+                        output.as_mut_ptr().cast()
+                    },
+                    output.len() as u32,
+                    &mut transferred,
+                    &mut overlapped,
+                ),
+                None => WriteFile(
+                    self.writer.raw(),
+                    input.as_ptr(),
+                    input.len() as u32,
+                    &mut transferred,
+                    &mut overlapped,
+                ),
+            };
+            if completed != 0 {
+                return Ok(transferred);
+            }
+            if GetLastError() != ERROR_IO_PENDING {
+                return Err(error("HID report operation"));
             }
         }
-        if count as usize != buffer.len() {
-            return Err(io::Error::other("Incomplete receiver report"));
+        self.finish(
+            self.writer.raw(),
+            &mut overlapped,
+            Duration::from_millis(500),
+        )?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "HID report operation timed out"))
+    }
+    pub fn write_interrupt(&self, bytes: &[u8]) -> io::Result<()> {
+        let written = self.transfer(None, bytes, &mut [])?;
+        if written as usize == bytes.len() {
+            Ok(())
+        } else {
+            Err(io::Error::other("Incomplete HID write"))
         }
-        Ok(())
     }
-
-    /// Feature/input IOCTLs with bounded waiting and completed cancellation, as in hidapi.
-    fn report_control(&self, code: u32, buffer: &mut [u8]) -> io::Result<()> {
-        let mut ov = OVERLAPPED {
-            hEvent: self.event.raw(),
-            ..Default::default()
-        };
-        let mut count = 0;
-        // SAFETY: the same report is supplied in both buffers per the HID IOCTL contract;
-        // no Rust reference is used while the kernel owns it, including during cancellation.
-        unsafe {
-            ResetEvent(self.event.raw());
-            if DeviceIoControl(
-                self.writer.raw(),
-                code,
-                buffer.as_ptr().cast(),
-                buffer.len() as u32,
-                buffer.as_mut_ptr().cast(),
-                buffer.len() as u32,
-                &mut count,
-                &mut ov,
-            ) == 0
-            {
-                if GetLastError() != ERROR_IO_PENDING {
-                    return Err(error("Receiver feature/input report"));
-                }
-                self.finish(self.writer.raw(), &mut ov, Duration::from_millis(500))?
-                    .ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::TimedOut, "Receiver report timed out")
-                    })?;
-            }
+    pub fn set_feature(&self, bytes: &[u8], length: usize) -> io::Result<()> {
+        let mut report = bytes.to_vec();
+        report.resize(length.max(bytes.len()), 0);
+        // hidclass.h: HID_IN_CTL_CODE(100), METHOD_IN_DIRECT.
+        self.transfer(Some((0x0b << 16) | (100 << 2) | 1), &report, &mut [])
+            .map(|_| ())
+    }
+    fn report(&self, function: u32, id: u8, length: usize) -> io::Result<Vec<u8>> {
+        if length == 0 || length > 65535 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Invalid HID report length",
+            ));
         }
-        Ok(())
+        let mut input = vec![0; length];
+        input[0] = id;
+        let mut output = input.clone();
+        // hidclass.h: HID_OUT_CTL_CODE(function), METHOD_OUT_DIRECT.
+        self.transfer(
+            Some((0x0b << 16) | (function << 2) | 2),
+            &input,
+            &mut output,
+        )?;
+        Ok(output)
     }
-
-    pub fn set_feature(&self, data: &[u8], length: usize) -> io::Result<()> {
-        let mut data = data.to_vec();
-        data.resize(length.max(data.len()), 0);
-        self.report_control(0xB0191, &mut data)
-    }
-
     pub fn get_feature(&self, id: u8, length: usize) -> io::Result<Vec<u8>> {
-        self.get_report(0xB0192, id, length)
+        self.report(100, id, length)
     }
-
     pub fn get_input(&self, id: u8, length: usize) -> io::Result<Vec<u8>> {
-        self.get_report(0xB01A2, id, length)
-    }
-
-    fn get_report(&self, code: u32, id: u8, length: usize) -> io::Result<Vec<u8>> {
-        let mut data = vec![0; length.max(2)];
-        data[0] = id;
-        self.report_control(code, &mut data)?;
-        Ok(data)
+        self.report(104, id, length)
     }
 
     pub fn open(i: &Interface) -> io::Result<Self> {

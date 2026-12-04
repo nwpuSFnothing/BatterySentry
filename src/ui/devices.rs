@@ -4,6 +4,13 @@ pub fn reading_status(reading: &Reading, theme: Theme) -> (&'static str, u32) {
     match reading.value {
         Some(BatteryValue::Percent(n)) if n <= 10 => ("Critical", theme.danger),
         Some(BatteryValue::Percent(n)) if n <= 30 => ("Low battery", theme.warning),
+        Some(BatteryValue::Level(crate::protocol::BatteryLevel::Empty)) => {
+            ("Critical", theme.danger)
+        }
+        Some(BatteryValue::Level(crate::protocol::BatteryLevel::Low)) => {
+            ("Low battery", theme.warning)
+        }
+        Some(BatteryValue::Level(_)) => ("On battery", theme.success),
         Some(BatteryValue::Percent(_)) => ("On battery", theme.success),
         Some(BatteryValue::Charging | BatteryValue::PercentCharging(_)) => {
             ("Charging", theme.accent)
@@ -18,7 +25,16 @@ impl View<'_> {
         let low = self
             .readings
             .iter()
-            .filter(|r| matches!(r.value, Some(BatteryValue::Percent(n)) if n <= 30))
+            .filter(|r| {
+                matches!(r.value, Some(BatteryValue::Percent(n)) if n <= 30)
+                    || matches!(
+                        r.value,
+                        Some(BatteryValue::Level(
+                            crate::protocol::BatteryLevel::Empty
+                                | crate::protocol::BatteryLevel::Low
+                        ))
+                    )
+            })
             .count();
         let charging = self
             .readings
@@ -35,7 +51,7 @@ impl View<'_> {
         c.text(
             &summary,
             MARGIN,
-            46,
+            42,
             self.ui.width - 2 * MARGIN,
             22,
             FONT_BODY,
@@ -63,7 +79,7 @@ impl View<'_> {
         c.text(
             &status,
             MARGIN,
-            72,
+            66,
             self.ui.width - 2 * MARGIN,
             18,
             FONT_SMALL,
@@ -196,10 +212,10 @@ impl View<'_> {
                 .and_then(BatteryValue::percent)
             {
                 let width = right - 64;
-                c.round(64, y + 65, width, 4, 4, THEME.surface_alt);
+                c.round(64, y + PROGRESS_Y, width, 4, 4, THEME.surface_alt);
                 let filled = width * i32::from(percent.min(100)) / 100;
                 if filled > 0 {
-                    c.round(64, y + 65, filled, 4, 4, ink);
+                    c.round(64, y + PROGRESS_Y, filled, 4, 4, ink);
                 }
                 c.fill(34, y + 33, 10 * i32::from(percent.min(100)) / 100, 5, ink);
             } else if reading.value.is_some_and(BatteryValue::charging) {

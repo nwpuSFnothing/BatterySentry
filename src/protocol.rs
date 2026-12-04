@@ -1,14 +1,32 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatteryLevel {
+    Empty,
+    Low,
+    Medium,
+    Full,
+}
+impl BatteryLevel {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Empty => "Empty",
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::Full => "Full",
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatteryValue {
     Percent(u8),
     PercentCharging(u8),
     Charging,
+    Level(BatteryLevel),
 }
 impl BatteryValue {
     pub fn percent(self) -> Option<u8> {
         match self {
             Self::Percent(n) | Self::PercentCharging(n) => Some(n),
-            Self::Charging => None,
+            Self::Charging | Self::Level(_) => None,
         }
     }
     pub fn charging(self) -> bool {

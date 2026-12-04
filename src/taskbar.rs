@@ -7,13 +7,18 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 use windows::Win32::{
     System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
         CoUninitialize,
     },
-    UI::Accessibility::{CUIAutomation, IUIAutomation, IUIAutomation2, TreeScope_Descendants},
+    UI::Accessibility::{
+        CUIAutomation, IUIAutomation, IUIAutomation2, TreeScope_Descendants,
+        UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_IsOffscreenPropertyId,
+        UIA_ProcessIdPropertyId,
+    },
 };
 use windows::core::Interface;
 use windows_sys::Win32::{
@@ -26,12 +31,159 @@ pub const WM_LAYOUT_DIRTY: u32 = WM_APP + 11;
 pub const WIDGET_CLASS: &str = "BatterySentry.Taskbar";
 static HOST: AtomicUsize = AtomicUsize::new(0);
 static DIRTY: AtomicBool = AtomicBool::new(false);
-static FULLSCREEN: AtomicBool = AtomicBool::new(false);
+static FOREGROUND_STATE: AtomicUsize = AtomicUsize::new(0);
+const FOREGROUND_FULLSCREEN: usize = 1;
+const FOREGROUND_POPUP: usize = 2;
+pub const REALIGN_DELAY_MS: u32 = 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub left: i32,
     pub right: i32,
+}
+
+/// A candidate must remain unchanged before a safe widget is moved toward the right.
+#[derive(Debug, Default)]
+pub struct Alignment {
+    pending: Option<(Span, Instant)>,
+}
+impl Alignment {
+    pub fn reset(&mut self) {
+        self.pending = None;
+    }
+
+    pub fn delay(&mut self, target: Span, now: Instant) -> u32 {
+        let since = match self.pending {
+            Some((previous, since)) if previous == target => since,
+            _ => {
+                self.pending = Some((target, now));
+                now
+            }
+        };
+        Duration::from_millis(u64::from(REALIGN_DELAY_MS))
+            .saturating_sub(now.saturating_duration_since(since))
+            .as_millis() as u32
+    }
+}
+
+/// Right-align inside the current free region, without crossing another taskbar item.
+pub fn right_aligned(bar: &RECT, current: RECT, occupied: &[Span]) -> Option<RECT> {
+    if !is_free(&current, bar, occupied) {
+        return None;
+    }
+    let right = occupied
+        .iter()
+        .filter(|s| s.left >= current.right)
+        .map(|s| s.left)
+        .min()
+        .unwrap_or(bar.right)
+        .min(bar.right);
+    let aligned = RECT {
+        left: right - (current.right - current.left),
+        right,
+        ..current
+    };
+    is_free(&aligned, bar, occupied).then_some(RECT {
+        left: aligned.left - bar.left,
+        right: aligned.right - bar.left,
+        top: aligned.top - bar.top,
+        bottom: aligned.bottom - bar.top,
+    })
+}
+
+fn popup_near_bar(popup: &RECT, bar: &RECT) -> bool {
+    let height = bar.bottom - bar.top;
+    popup.right > popup.left
+        && popup.right - popup.left < bar.right - bar.left
+        && popup.bottom - popup.top > height
+        && popup.left < bar.right
+        && popup.right > bar.left
+        && popup.bottom >= bar.top - height * 2
+        && popup.top <= bar.bottom + height * 2
+}
+
+/// Menus and foreground popups keep their temporary geometry out of realignment.
+pub fn popup_active(bar: HWND) -> bool {
+    // SAFETY: only queries foreground menu flags and window geometry into sized buffers.
+    unsafe {
+        let mut gui = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        if GetGUIThreadInfo(0, &mut gui) != 0
+            && gui.flags & (GUI_INMENUMODE | GUI_SYSTEMMENUMODE | GUI_POPUPMENUMODE) != 0
+        {
+            return true;
+        }
+        let foreground = GetForegroundWindow();
+        let mut owner = 0;
+        GetWindowThreadProcessId(foreground, &mut owner);
+        let mut bounds = RECT::default();
+        let mut popup = RECT::default();
+        owner != std::process::id()
+            && !foreground.is_null()
+            && foreground != bar
+            && IsWindowVisible(foreground) != 0
+            && GetWindowLongPtrW(foreground, GWL_STYLE) as u32 & WS_POPUP != 0
+            && GetWindowRect(bar, &mut bounds) != 0
+            && GetWindowRect(foreground, &mut popup) != 0
+            && popup_near_bar(&popup, &bounds)
+    }
+}
+
+fn foreground_state(bar: HWND) -> usize {
+    // SAFETY: reads native geometry/process IDs only, without retaining borrowed handles.
+    unsafe {
+        let mut bounds = RECT::default();
+        let mut explorer = 0;
+        if bar.is_null() || GetWindowRect(bar, &mut bounds) == 0 {
+            return 0;
+        }
+        GetWindowThreadProcessId(bar, &mut explorer);
+        let foreground = GetForegroundWindow();
+        let mut owner = 0;
+        let mut rect = RECT::default();
+        GetWindowThreadProcessId(foreground, &mut owner);
+        let fullscreen = owner != explorer
+            && owner != std::process::id()
+            && GetWindowRect(foreground, &mut rect) != 0
+            && rect.left <= bounds.left
+            && rect.right >= bounds.right
+            && rect.top <= bounds.top
+            && rect.bottom >= bounds.bottom;
+        (if fullscreen { FOREGROUND_FULLSCREEN } else { 0 })
+            | (if popup_active(bar) {
+                FOREGROUND_POPUP
+            } else {
+                0
+            })
+    }
+}
+
+/// A higher sibling only needs a z-order repair when it actually overlaps this window.
+pub fn occluded_by_sibling(widget: HWND, parent: HWND) -> bool {
+    // SAFETY: read-only traversal of live child HWNDs with bounded geometry buffers.
+    unsafe {
+        let mut widget_rect = RECT::default();
+        if GetWindowRect(widget, &mut widget_rect) == 0 {
+            return false;
+        }
+        let mut sibling = GetTopWindow(parent);
+        for _ in 0..256 {
+            if sibling.is_null() || sibling == widget {
+                break;
+            }
+            let mut rect = RECT::default();
+            if IsWindowVisible(sibling) != 0
+                && GetWindowRect(sibling, &mut rect) != 0
+                && intersects(&widget_rect, &rect)
+            {
+                return true;
+            }
+            sibling = GetWindow(sibling, GW_HWNDNEXT);
+        }
+        false
+    }
 }
 
 /// Chooses the rightmost sufficiently wide gap. Occupied spans include padding.
@@ -276,18 +428,7 @@ fn snapshot(automation: Option<&IUIAutomation>) -> Layout {
         }
         let mut explorer = 0;
         GetWindowThreadProcessId(bar, &mut explorer);
-        let foreground = GetForegroundWindow();
-        let mut fg = RECT::default();
-        let mut fg_pid = 0;
-        GetWindowThreadProcessId(foreground, &mut fg_pid);
-        if fg_pid != explorer
-            && fg_pid != std::process::id()
-            && GetWindowRect(foreground, &mut fg) != 0
-            && fg.left <= bounds.left
-            && fg.right >= bounds.right
-            && fg.top <= bounds.top
-            && fg.bottom >= bounds.bottom
-        {
+        if foreground_state(bar) & FOREGROUND_FULLSCREEN != 0 {
             return Layout {
                 generation: 0,
                 intentionally_hidden: true,
@@ -302,28 +443,44 @@ fn snapshot(automation: Option<&IUIAutomation>) -> Layout {
         let mut occupied = native_occupied(bar, bounds, explorer).unwrap_or_default();
         debug_layout("native enumeration complete");
         let mut uia_ok = false;
+        let mut cached_spans = Vec::new();
         if let Some(automation) = automation
             && let Ok(root) = automation.ElementFromHandle(windows::Win32::Foundation::HWND(bar))
             && let Ok(condition) = automation.CreateTrueCondition()
-            && let Ok(elements) = root.FindAll(TreeScope_Descendants, &condition)
+            && let Ok(cache) = automation.CreateCacheRequest()
+            && [
+                UIA_ProcessIdPropertyId,
+                UIA_ControlTypePropertyId,
+                UIA_IsOffscreenPropertyId,
+                UIA_BoundingRectanglePropertyId,
+            ]
+            .into_iter()
+            .all(|property| cache.AddProperty(property).is_ok())
+            && let Ok(elements) = root.FindAllBuildCache(TreeScope_Descendants, &condition, &cache)
             && let Ok(count) = elements.Length()
         {
+            let started = Instant::now();
+            let mut complete = count <= 512;
             for i in 0..count.min(512) {
+                if started.elapsed() >= Duration::from_millis(700) {
+                    complete = false;
+                    break;
+                }
                 let Ok(e) = elements.GetElement(i) else {
                     continue;
                 };
-                if e.CurrentProcessId().ok() == Some(std::process::id() as i32)
-                    || e.CurrentIsOffscreen().map(|v| v.as_bool()).unwrap_or(true)
+                if e.CachedProcessId().ok() == Some(std::process::id() as i32)
+                    || e.CachedIsOffscreen().map(|v| v.as_bool()).unwrap_or(true)
                 {
                     continue;
                 }
-                let kind = e.CurrentControlType().map(|v| v.0).unwrap_or(0);
+                let kind = e.CachedControlType().map(|v| v.0).unwrap_or(0);
                 // Buttons, images, list/menu/tab items and text; exclude large
                 // containers and blank XAML hosts so their gaps remain usable.
                 if !matches!(kind, 50000 | 50006 | 50007 | 50011 | 50019 | 50020 | 50023) {
                     continue;
                 }
-                if let Ok(r) = e.CurrentBoundingRectangle() {
+                if let Ok(r) = e.CachedBoundingRectangle() {
                     let r = RECT {
                         left: r.left,
                         top: r.top,
@@ -331,13 +488,16 @@ fn snapshot(automation: Option<&IUIAutomation>) -> Layout {
                         bottom: r.bottom,
                     };
                     if intersects(&bounds, &r) && r.right > r.left {
-                        occupied.push(Span {
+                        cached_spans.push(Span {
                             left: r.left,
                             right: r.right,
                         });
-                        uia_ok = true;
                     }
                 }
+            }
+            uia_ok = complete && !cached_spans.is_empty();
+            if uia_ok {
+                occupied.extend(cached_spans);
             }
         }
         debug_layout("UIA enumeration complete");
@@ -410,21 +570,25 @@ unsafe extern "system" fn changed(
     // notification. Atomic coalescing bounds messages during Explorer layout bursts.
     unsafe {
         let host = HOST.load(Ordering::Relaxed);
-        if host == 0 || hwnd.is_null() {
+        let interaction = matches!(
+            event,
+            EVENT_SYSTEM_FOREGROUND
+                | EVENT_SYSTEM_MENUSTART
+                | EVENT_SYSTEM_MENUEND
+                | EVENT_SYSTEM_MENUPOPUPSTART
+                | EVENT_SYSTEM_MENUPOPUPEND
+        );
+        if host == 0 || (hwnd.is_null() && !interaction) {
             return;
         }
         let bar = FindWindowW(wide("Shell_TrayWnd").as_ptr(), ptr::null());
         let mut b = RECT::default();
         let mut r = RECT::default();
-        let relevant = if event == EVENT_SYSTEM_FOREGROUND {
-            let covers = GetAncestor(hwnd, GA_ROOT) != bar
-                && GetWindowRect(bar, &mut b) != 0
-                && GetWindowRect(hwnd, &mut r) != 0
-                && r.left <= b.left
-                && r.right >= b.right
-                && r.top <= b.top
-                && r.bottom >= b.bottom;
-            FULLSCREEN.swap(covers, Ordering::Relaxed) != covers
+        let relevant = if interaction {
+            let next = foreground_state(bar);
+            let changed = FOREGROUND_STATE.swap(next, Ordering::Relaxed) != next;
+            // Normal Alt+Tab changes the HWND but not taskbar visibility or flyout state.
+            event != EVENT_SYSTEM_FOREGROUND || changed
         } else {
             // Focus, selection and caret notifications do not change placement.
             if !matches!(
@@ -438,10 +602,18 @@ unsafe extern "system" fn changed(
             {
                 return;
             }
-            bar.is_null()
+            let foreground_changed = if GetAncestor(hwnd, GA_ROOT) == GetForegroundWindow() {
+                let next = foreground_state(bar);
+                FOREGROUND_STATE.swap(next, Ordering::Relaxed) != next
+            } else {
+                false
+            };
+            foreground_changed
+                || bar.is_null()
                 || GetAncestor(hwnd, GA_ROOT) == bar
                 || (GetWindowRect(bar, &mut b) != 0
                     && GetWindowRect(hwnd, &mut r) != 0
+                    && r.bottom - r.top <= (b.bottom - b.top) * 2
                     && intersects(&b, &r))
         };
         if relevant && !DIRTY.swap(true, Ordering::Relaxed) {
@@ -527,6 +699,9 @@ impl Tracker {
                 }
             })?;
         HOST.store(address, Ordering::Relaxed);
+        // SAFETY: only discovers Explorer's taskbar; no ownership is transferred.
+        let bar = unsafe { FindWindowW(wide("Shell_TrayWnd").as_ptr(), ptr::null()) };
+        FOREGROUND_STATE.store(foreground_state(bar), Ordering::Relaxed);
         // SAFETY: out-of-context hook, delivered on the UI thread, no injected DLL.
         let hook = unsafe {
             SetWinEventHook(
@@ -548,7 +723,7 @@ impl Tracker {
             foreground_hook: unsafe {
                 SetWinEventHook(
                     EVENT_SYSTEM_FOREGROUND,
-                    EVENT_SYSTEM_FOREGROUND,
+                    EVENT_SYSTEM_MENUPOPUPEND,
                     ptr::null_mut(),
                     Some(changed),
                     0,

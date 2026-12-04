@@ -61,9 +61,13 @@ enum Work {
     Rescan,
     Stop,
 }
+struct ScanResult {
+    values: Vec<Reading>,
+    complete: bool,
+}
 struct Worker {
     commands: Sender<Work>,
-    results: Receiver<io::Result<Vec<Reading>>>,
+    results: Receiver<io::Result<ScanResult>>,
     join: Option<JoinHandle<()>>,
 }
 impl Worker {
@@ -71,14 +75,25 @@ impl Worker {
         let (commands, rx) = mpsc::channel();
         let (tx, results) = mpsc::channel();
         let address = hwnd as usize;
-        let wake = commands.clone();
         let join = thread::Builder::new()
             .name("battery-reader".into())
             .spawn(move || {
                 let mut cache = drivers::ReadingCache::default();
                 let mut scanner = drivers::Scanner::default();
-                scanner.set_notify(move || {
-                    let _ = wake.send(Work::Refresh);
+                let events = tx.clone();
+                scanner.set_notify(move |value| {
+                    if events
+                        .send(Ok(ScanResult {
+                            values: vec![value],
+                            complete: false,
+                        }))
+                        .is_ok()
+                    {
+                        // SAFETY: no borrowed data or pointers cross the window message boundary.
+                        unsafe {
+                            PostMessageW(address as HWND, WM_RESULTS, 0, 0);
+                        }
+                    }
                 });
                 while let Ok(work) = rx.recv() {
                     match work {
@@ -86,10 +101,29 @@ impl Worker {
                         Work::Rescan => scanner.invalidate_identities(),
                         Work::Refresh => {}
                     }
-                    let values = scanner.scan().map(|mut values| {
-                        cache.apply(&mut values, Instant::now());
-                        values
-                    });
+                    let values = scanner
+                        .scan_with(|mut value| {
+                            cache.update(&mut value, Instant::now());
+                            if tx
+                                .send(Ok(ScanResult {
+                                    values: vec![value],
+                                    complete: false,
+                                }))
+                                .is_ok()
+                            {
+                                // SAFETY: results own their data; this message only wakes the UI thread.
+                                unsafe {
+                                    PostMessageW(address as HWND, WM_RESULTS, 0, 0);
+                                }
+                            }
+                        })
+                        .map(|mut values| {
+                            cache.apply(&mut values, Instant::now());
+                            ScanResult {
+                                values,
+                                complete: true,
+                            }
+                        });
                     if tx.send(values).is_err() {
                         break;
                     }
@@ -136,6 +170,7 @@ struct App {
     layout_retry_pending: bool,
     layout_failures: u8,
     layout_intentionally_hidden: bool,
+    alignment: taskbar::Alignment,
     widget_dpi: u32,
     layout_status: String,
     busy: bool,
@@ -151,6 +186,9 @@ struct App {
 }
 impl App {
     fn layout_failed(&mut self) {
+        self.alignment.reset();
+        // SAFETY: the host and this one-shot alignment timer belong to the UI thread.
+        unsafe { KillTimer(self.host, 7) };
         if !self.layout_retry_pending {
             // Allow native discovery and UIA refinement to finish the same attempt.
             // Repeated window events must not postpone the retry deadline.
@@ -173,6 +211,7 @@ impl App {
         }
     }
     fn destroy_widget(&mut self) {
+        self.alignment.reset();
         // SAFETY: handle is owned by this UI thread. Explorer may already have
         // destroyed the child, so validate it before any destruction attempt.
         unsafe {
@@ -214,6 +253,7 @@ impl App {
         if self.layout_intentionally_hidden {
             self.layout_failures = 0;
         }
+        let status_changed = self.layout_status != layout.reason;
         self.layout_status = layout.reason;
         let dpi_changed = self.widget_dpi != layout.dpi;
         self.widget_dpi = layout.dpi;
@@ -261,7 +301,7 @@ impl App {
                     bottom: current.bottom - bar.top,
                 });
             }
-            let placement = desired.and_then(|r| {
+            let mut placement = desired.and_then(|r| {
                 taskbar::stable_placement(
                     &bar,
                     r,
@@ -270,6 +310,48 @@ impl App {
                     scale(150, self.widget_dpi),
                 )
             });
+            if let (Some(r), Some(current)) = (placement, current_slot) {
+                let kept = r.left + bar.left == current.left && r.right + bar.left == current.right;
+                if !kept || taskbar::popup_active(parent) {
+                    self.alignment.reset();
+                    KillTimer(self.host, 7);
+                } else if !layout.provisional {
+                    let anchored = RECT {
+                        top: r.top + bar.top,
+                        bottom: r.bottom + bar.top,
+                        ..current
+                    };
+                    if let Some(target) = taskbar::right_aligned(&bar, anchored, &occupied) {
+                        if target.left == r.left && target.right == r.right {
+                            self.alignment.reset();
+                            KillTimer(self.host, 7);
+                        } else {
+                            let delay = self.alignment.delay(
+                                taskbar::Span {
+                                    left: target.left,
+                                    right: target.right,
+                                },
+                                Instant::now(),
+                            );
+                            if delay == 0 {
+                                placement = Some(RECT {
+                                    left: target.left,
+                                    right: target.right,
+                                    ..r
+                                });
+                                self.alignment.reset();
+                                KillTimer(self.host, 7);
+                            } else {
+                                // One recheck after the remaining quiet period; no render loop.
+                                SetTimer(self.host, 7, delay, None);
+                            }
+                        }
+                    }
+                }
+            } else {
+                self.alignment.reset();
+                KillTimer(self.host, 7);
+            }
             let Some(r) = placement else {
                 if !self.widget.is_null() && IsWindowVisible(self.widget) != 0 {
                     ShowWindow(self.widget, SW_HIDE);
@@ -341,7 +423,8 @@ impl App {
             let moved = (current.left, current.top, current.right, current.bottom)
                 != (desired.left, desired.top, desired.right, desired.bottom);
             let hidden = IsWindowVisible(self.widget) == 0;
-            let covered = child && GetTopWindow(parent) != self.widget;
+            let covered = child && taskbar::occluded_by_sibling(self.widget, parent);
+            let position_changed = created || moved || hidden;
             if (created || moved || hidden || covered)
                 && SetWindowPos(
                     self.widget,
@@ -350,7 +433,12 @@ impl App {
                     if child { r.top } else { desired.top },
                     r.right - r.left,
                     r.bottom - r.top,
-                    SWP_NOACTIVATE,
+                    SWP_NOACTIVATE
+                        | if position_changed {
+                            0
+                        } else {
+                            SWP_NOMOVE | SWP_NOSIZE
+                        },
                 ) == 0
             {
                 self.layout_status = error("Position taskbar display").to_string();
@@ -367,7 +455,9 @@ impl App {
             if created || moved || dpi_changed || theme_changed {
                 self.invalidate_widget();
             }
-            self.invalidate();
+            if status_changed {
+                self.invalidate();
+            }
         }
     }
     fn paint_widget(&mut self, hwnd: HWND) {
@@ -406,6 +496,7 @@ impl App {
             layout_retry_pending: false,
             layout_failures: 0,
             layout_intentionally_hidden: false,
+            alignment: taskbar::Alignment::default(),
             widget_dpi: 96,
             layout_status: "Waiting for taskbar".into(),
             busy: false,
@@ -449,6 +540,31 @@ impl App {
     fn results(&mut self) {
         let result = self.worker.as_ref().and_then(|w| w.results.try_recv().ok());
         if let Some(result) = result {
+            let complete = result.as_ref().map_or(true, |r| r.complete);
+            let result = result.map(|r| {
+                if r.complete {
+                    return r.values;
+                }
+                let mut values = self.readings.clone();
+                for reading in r.values {
+                    if let Some(old) = values
+                        .iter_mut()
+                        .find(|old| old.device_key == reading.device_key)
+                    {
+                        *old = reading;
+                    } else {
+                        values.push(reading);
+                    }
+                }
+                values.sort_by(|a, b| a.device_key.cmp(&b.device_key));
+                values
+            });
+            if !complete && result.as_ref().is_ok_and(|values| values == &self.readings) {
+                return;
+            }
+            let widget_changed = result.as_ref().map_or(!self.readings.is_empty(), |values| {
+                ui::widget::content_changed(&self.readings, values)
+            });
             let first = (self.ui.scroll / panel::ROW_HEIGHT) as usize;
             let anchor = self.readings.get(first).map(|r| r.device_key.clone());
             match result {
@@ -468,12 +584,16 @@ impl App {
                 }
             }
             self.ui.clamp_scroll(self.readings.len());
-            self.busy = false;
-            self.last = Some(Instant::now());
+            if complete {
+                self.busy = false;
+                self.last = Some(Instant::now());
+            }
             self.fit_panel();
-            self.invalidate_widget();
+            if widget_changed {
+                self.invalidate_widget();
+            }
             self.invalidate();
-            if self.refresh_again {
+            if complete && self.refresh_again {
                 self.refresh_again = false;
                 self.refresh();
             }
@@ -1096,7 +1216,6 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
                 app.request_layout();
-                app.invalidate_widget();
                 app.update_animation_setting();
                 return 0;
             }
@@ -1116,6 +1235,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return 0;
             }
             taskbar::WM_LAYOUT_DIRTY => {
+                app.alignment.reset();
+                KillTimer(app.host, 7);
                 SetTimer(app.host, 3, 250, None);
                 return 0;
             }
@@ -1136,6 +1257,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     KillTimer(hwnd, panel::ANIMATION_TIMER);
                 }
                 app.invalidate();
+                return 0;
+            }
+            WM_TIMER if hwnd == app.host && wp == 7 => {
+                KillTimer(hwnd, 7);
+                app.request_layout();
                 return 0;
             }
             WM_TIMER if hwnd == app.host && wp == 4 => {

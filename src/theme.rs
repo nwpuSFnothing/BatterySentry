@@ -13,13 +13,16 @@ pub const GAP: i32 = 8;
 pub const RADIUS_CARD: i32 = 12;
 pub const RADIUS_BUTTON: i32 = 8;
 pub const BUTTON_HEIGHT: i32 = 36;
-pub const ROW_HEIGHT: i32 = 88;
-pub const LIST_TOP: i32 = 104;
+pub const CONTROL_SIZE: i32 = 40;
+pub const HOVER_SECONDS: f32 = 0.12;
+pub const PROGRESS_Y: i32 = 60;
+pub const ROW_HEIGHT: i32 = 80;
+pub const LIST_TOP: i32 = 92;
 pub const FOOTER_HEIGHT: i32 = 60;
 pub const SETTINGS_TOP: i32 = 72;
-pub const SETTINGS_HEIGHT: i32 = 264;
+pub const SETTINGS_HEIGHT: i32 = 224;
 pub const MIN_WIDTH: i32 = 360;
-pub const MIN_HEIGHT: i32 = 280;
+pub const MIN_HEIGHT: i32 = 244;
 pub const DEFAULT_WIDTH: i32 = 420;
 pub const DEFAULT_HEIGHT: i32 = LIST_TOP + 2 * ROW_HEIGHT + FOOTER_HEIGHT;
 pub const fn rgb(r: u32, g: u32, b: u32) -> u32 {
@@ -44,13 +47,13 @@ pub struct Theme {
 
 impl Theme {
     pub const LIGHT: Self = Self {
-        background: rgb(246, 248, 251),
+        background: rgb(248, 250, 252),
         surface: rgb(255, 255, 255),
         surface_alt: rgb(240, 244, 248),
-        text: rgb(27, 36, 48),
-        muted: rgb(99, 114, 132),
-        border: rgb(227, 234, 242),
-        accent: rgb(57, 103, 222),
+        text: rgb(30, 41, 59),
+        muted: rgb(71, 85, 105),
+        border: rgb(226, 232, 240),
+        accent: rgb(37, 99, 235),
         accent_hover: rgb(42, 83, 191),
         accent_soft: rgb(231, 239, 255),
         success: rgb(20, 123, 82),

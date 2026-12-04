@@ -1,445 +1,355 @@
-//! USB receiver protocols ported and modified from BrimDeck 89b9397 (Apache-2.0).
-//! Original protocol credits and licenses are retained in THIRD_PARTY_NOTICES.md and licenses/.
-mod catalog;
-mod gaming;
-mod headsets;
-mod logitech;
-mod push;
-mod query;
+//! Receiver adapters: protocol facts, packet codecs, and bounded Windows I/O.
+mod events;
+mod hidpp;
+mod models;
+mod packets;
 
 use crate::{
     drivers::Reading,
     hid::{Interface, Transport},
     protocol::BatteryValue,
 };
+use models::{Model, Table};
 use std::{
-    collections::HashMap,
-    io, thread,
+    io,
     time::{Duration, Instant},
 };
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct State {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Sample {
     percent: Option<u8>,
     charging: bool,
-    coarse: bool,
-    asleep: bool,
+    stale: bool,
+    approximate: bool,
 }
-impl State {
-    fn new(percent: u8, charging: bool) -> Self {
-        Self {
+impl Sample {
+    fn percent(percent: u8, charging: bool) -> Option<Self> {
+        (percent <= 100).then_some(Self {
             percent: Some(percent),
             charging,
             ..Self::default()
-        }
+        })
     }
     fn value(self) -> Option<BatteryValue> {
         match (self.percent, self.charging) {
             (Some(n), true) => Some(BatteryValue::PercentCharging(n)),
             (Some(n), false) => Some(BatteryValue::Percent(n)),
             (None, true) => Some(BatteryValue::Charging),
-            _ => None,
+            (None, false) => None,
         }
     }
 }
-
-#[derive(Debug, Clone, Copy)]
-struct RazerModel {
-    pid: u16,
-    name: &'static str,
-    transaction: u8,
-    interface: i32,
-    wait_us: u64,
-    charging: bool,
-}
-#[derive(Debug, Clone, Copy)]
-struct AsusModel {
-    pid: u16,
-    name: &'static str,
-    family: u8,
-    interface: i32,
-    report: u8,
-    steps: bool,
-    level_at: usize,
-    collection: i32,
-}
-#[derive(Debug, Clone, Copy)]
-struct SteelModel {
-    pid: u16,
-    name: &'static str,
-    interface: i32,
-    command: u8,
-}
-#[derive(Debug, Clone, Copy)]
-struct F83Model {
-    vid: u16,
-    pid: u16,
-    name: &'static str,
-    cable: bool,
-    old: bool,
-    strict: bool,
-    clamp: bool,
-    interface: i32,
-    receiver: i32,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum Protocol {
+#[derive(Clone, Copy, Debug)]
+enum Kind {
     BitMouse,
     Compx,
-    CompxFramed,
-    Vgn,
+    Keyboard,
     Endgame,
     Vaxee,
     Inphic,
     Mchose,
     Ajazz,
-    F83(&'static F83Model),
+    F83,
     Nordic,
     Realtek,
     Gmouse,
     Lingbao,
     Nzxt,
-    Cherry,
-    Hecate,
-    Asus(&'static AsusModel),
-    Steel(&'static SteelModel),
+    Asus,
+    Steel,
+    Razer,
     Rapoo,
 }
-
-fn path_number(path: &str, tag: &str) -> i32 {
+#[derive(Clone, Copy, Debug)]
+struct Adapter {
+    kind: Kind,
+    model: Option<&'static Model>,
+    name: &'static str,
+}
+pub fn path_number(path: &str, marker: &str) -> Option<u8> {
     let path = path.to_ascii_lowercase();
-    path.find(tag)
-        .and_then(|i| path.get(i + tag.len()..i + tag.len() + 2))
-        .and_then(|n| i32::from_str_radix(n, 16).ok())
-        .unwrap_or(-1)
+    let start = path.find(marker)? + marker.len();
+    u8::from_str_radix(path.get(start..start + 2)?, 16).ok()
 }
-fn interface(i: &Interface) -> i32 {
-    path_number(&i.path, "&mi_")
-}
-fn collection(i: &Interface) -> i32 {
-    path_number(&i.path, "&col")
-}
-fn group(i: &Interface) -> String {
-    // Remove interface/collection suffixes, retaining the physical receiver instance.
-    let mut p = i.path.to_ascii_lowercase();
-    for tag in ["&mi_", "&col"] {
-        while let Some(start) = p.find(tag) {
-            let end = start
-                + tag.len()
-                + p[start + tag.len()..]
-                    .bytes()
-                    .take_while(u8::is_ascii_hexdigit)
-                    .count();
-            p.replace_range(start..end, "");
-        }
+/// Preserve the physical instance; remove only collection routing suffixes.
+pub fn key(info: &Interface) -> String {
+    let path = info.path.to_ascii_lowercase();
+    let mut segments: Vec<String> = path.split('#').map(str::to_owned).collect();
+    if let Some(hardware) = segments.get_mut(1) {
+        *hardware = hardware
+            .split('&')
+            .filter(|part| !part.starts_with("mi_") && !part.starts_with("col"))
+            .collect::<Vec<_>>()
+            .join("&");
     }
-    if let Some(hash) = p.find("#{")
-        && hash >= 5
-        && p.as_bytes()[hash - 5] == b'&'
-        && p[hash - 4..hash].bytes().all(|b| b.is_ascii_hexdigit())
+    if let Some(instance) = segments.get_mut(2)
+        && let Some((prefix, suffix)) = instance.rsplit_once('&')
+        && suffix.len() == 4
+        && suffix.bytes().all(|c| c.is_ascii_hexdigit())
     {
-        p.replace_range(hash - 5..hash, "");
+        *instance = prefix.to_owned();
     }
-    p
+    segments.join("#")
 }
-
-fn find(i: &Interface) -> Option<Protocol> {
-    use Protocol::*;
-    let (v, p, page, usage) = (i.vid, i.pid, i.page, i.usage);
-    let (input, output, feature) = (i.input_len, i.output_len, i.feature_len);
-    // Known products are resolved before vendor-wide rules, including incompatible collections.
-    if (v == 0x249a && p == 0x5c2f) || (v == 0x248a && matches!(p, 0x5c2e | 0x5d2e | 0x5e2e)) {
-        return ((input >= 32 && output >= 32)
-            && (interface(i) == 2 || (page == 1 && usage == 0 && input >= 33 && output >= 33)))
-            .then_some(Ajazz);
-    }
-    if catalog::COMPX.contains(&(v, p)) {
-        return (page == 0xff02 && usage == 2 && input == 17 && output == 17)
-            .then_some(CompxFramed);
-    }
-    if let Some(m) = catalog::F83.iter().find(|m| m.vid == v && m.pid == p) {
-        return (if v == 0x33e4 {
-            feature == 65
-        } else {
-            page == 0xffff && feature >= 65 && (m.interface < 0 || interface(i) == m.interface)
+fn routed(info: &Interface, model: &Model) -> bool {
+    [("interface", "&mi_"), ("collection", "&col")]
+        .into_iter()
+        .all(|(field, marker)| {
+            let expected = model.number(field);
+            expected < 0 || path_number(&info.path, marker).map(i32::from).unwrap_or(0) == expected
         })
-        .then_some(F83(m));
-    }
-    if matches!((v, p), (0x3837, 0x4245) | (0xa8a5, 0x2255)) {
-        return (page == 0xff01 && usage == 0x10 && output >= 65).then_some(Gmouse);
-    }
-    if v == 0x1915 && matches!(p, 0xae1c | 0xae11) {
-        return (page == 0xffa0 && feature >= 32).then_some(Nordic);
-    }
-    if v == 0x5253 && matches!(p, 0x1020 | 0x0031) {
-        return (page == 0xff01 && feature >= 21).then_some(Realtek);
-    }
-    if (v, p) == (0x3151, 0x402d) {
-        return (interface(i) == 2 && page == 0xffff && usage == 2 && feature == 65)
-            .then_some(Lingbao);
-    }
-    if v == 0x1e71 && matches!(p, 0x2101 | 0x2129) {
-        return (page == 0xffca && usage == 1 && output >= 64).then_some(Nzxt);
-    }
-    if v == 0x046a && matches!(p, 0x01e4 | 0x01e2) {
-        return (page == 0xff1c && usage == 0x92 && output >= 64).then_some(Cherry);
-    }
-    if (v, p) == (0x35bb, 0xd00b) {
-        return (page == 0xff1c && usage == 0x92 && output >= 64).then_some(Hecate);
-    }
-    if v == 0x0b05
-        && let Some(m) = catalog::ASUS.iter().find(|m| m.pid == p)
-    {
-        return (output >= 64
-            && (m.interface < 0 || interface(i) == m.interface)
-            && (m.collection < 0 || collection(i) == m.collection)
-            && (m.family != 2 || page == 0xff00))
-            .then_some(Asus(m));
-    }
-    if v == 0x1038
-        && let Some(m) = catalog::STEEL.iter().find(|m| m.pid == p)
-    {
-        return (interface(i) == m.interface && page >= 0xff00 && output > 0).then_some(Steel(m));
-    }
-    if v == 0x24ae && matches!(p, 0x1231 | 0x4431) {
-        return (page >= 0xff00 && output >= 33).then_some(Rapoo);
-    }
-    if v == 0x373b && p == 0x1012 {
-        return (page == 0xff1c && usage == 0x92 && output >= 64).then_some(Vgn);
-    }
-    match (v, p, page) {
-        (0x373b, _, 0xff05) => Some(BitMouse),
-        (0x373b, 0x1119 | 0x111a, 0xff04) => Some(Compx),
-        (0x320f, 0x5088, 0xff1c) => Some(Vgn),
-        (0x3367, _, 0xff01) => Some(Endgame),
-        (0x3057, _, 0xff05) => Some(Vaxee),
-        (0x248a, 0x5b2e | 0x5b2f, _) if feature >= 33 => Some(Inphic),
-        (0x249a, _, _) if page >= 0xff00 && feature >= 33 => Some(Inphic),
-        (0x3837, _, 0xff01 | 0xff0b)
-            if !matches!(p, 0x1012 | 0x6045)
-                && (i.product.to_ascii_lowercase().contains("mouse")
-                    || i.product.contains("鼠标")) =>
-        {
-            Some(Mchose)
+}
+fn adapter(i: &Interface) -> Option<Adapter> {
+    use Kind::*;
+    for (table, vendor, kind) in [
+        (Table::Razer, 0x1532, Razer),
+        (Table::Asus, 0x0b05, Asus),
+        (Table::Steel, 0x1038, Steel),
+        (Table::F83, i.vid, F83),
+    ] {
+        if i.vid != vendor {
+            continue;
         }
-        _ => None,
+        if let Some(model) = models::find(table, i.vid, i.pid) {
+            let accepted = routed(i, model)
+                && match kind {
+                    Razer => i.feature_len >= 90,
+                    Asus => i.output_len >= 64 && (model.number("family") != 2 || i.page == 0xff00),
+                    Steel => i.page >= 0xff00 && i.output_len > 0,
+                    F83 => i.feature_len >= 65 && (i.vid == 0x33e4 || i.page == 0xffff),
+                    _ => false,
+                };
+            return accepted.then_some(Adapter {
+                kind,
+                model: Some(model),
+                name: model.text("name"),
+            });
+        }
     }
-}
-
-fn frame(length: usize, head: &[u8]) -> Vec<u8> {
-    let mut f = vec![0; length.max(head.len())];
-    f[..head.len()].copy_from_slice(head);
-    f
-}
-fn reading(i: &Interface, suffix: &str, name: &str, state: State) -> Reading {
-    let value = if state.asleep { None } else { state.value() };
-    Reading {
-        device_key: format!("receiver:{}:{suffix}", group(i)),
-        name: name.to_owned(),
-        identity: format!("{:04X}:{:04X}", i.vid, i.pid),
-        value,
-        last_known: if state.asleep {
-            state.percent.map(BatteryValue::Percent)
-        } else {
-            None
-        },
-        detail: if state.asleep {
-            "Device asleep · receiver's last reading".into()
-        } else if state.coarse {
-            "Connected via receiver · approximate battery level".into()
-        } else if state.charging {
-            "Connected via receiver · charging".into()
-        } else {
-            "Connected via 2.4 GHz".into()
-        },
-    }
-}
-fn name<'a>(i: &'a Interface, fallback: &'a str) -> &'a str {
-    if i.product.is_empty()
-        || [
-            "receiver",
-            "dongle",
-            "2.4g",
-            "usb device",
-            "wireless gaming",
-        ]
-        .iter()
-        .any(|s| i.product.to_ascii_lowercase().contains(s))
-    {
-        fallback
+    let (kind, name) = if models::compx(i.vid, i.pid) {
+        if (i.page, i.usage, i.input_len, i.output_len) != (0xff02, 2, 17, 17) {
+            return None;
+        }
+        (Compx, "Wireless Device")
     } else {
-        &i.product
+        match (i.vid, i.pid, i.page) {
+            (0x373b, 0x1216, 0xff05) => return None,
+            (0x373b, _, 0xff05) if i.input_len >= 10 && i.output_len >= 64 => {
+                (BitMouse, "ATK / VXE Device")
+            }
+            (0x373b, 0x1119 | 0x111a, 0xff04) => (Compx, "ATK / VXE Device"),
+            (0x373b, 0x1012, 0xff1c) => (Keyboard, "ATK Z87 Pro"),
+            (0x320f, 0x5088, 0xff1c) => (Keyboard, "VGN Device"),
+            (0x046a, 0x01e4 | 0x01e2, 0xff1c) => (Keyboard, "CHERRY PIXIU75"),
+            (0x35bb, 0xd00b, 0xff1c) => (Keyboard, "HECATE G5M Pro"),
+            (0x3367, _, 0xff01) if i.feature_len >= 17 => (Endgame, "Endgame Gear Device"),
+            (0x3057, _, 0xff05) if i.feature_len >= 6 => (Vaxee, "VAXEE Device"),
+            (0x248a, 0x5c2e | 0x5d2e | 0x5e2e, _) | (0x249a, 0x5c2f, _)
+                if i.input_len >= 32
+                    && i.output_len >= 32
+                    && path_number(&i.path, "&mi_") == Some(2) =>
+            {
+                (Ajazz, "AJAZZ Device")
+            }
+            (0x248a, 0x5b2e | 0x5b2f, _) | (0x249a, _, 0xff00..=0xffff) if i.feature_len >= 33 => {
+                (Inphic, "Inphic Device")
+            }
+            (0x3837, 0x4245, 0xff01) | (0xa8a5, 0x2255, 0xff01)
+                if i.usage == 0x10 && i.output_len >= 65 =>
+            {
+                (Gmouse, "MCHOSE Device")
+            }
+            (0x3837, pid, 0xff01 | 0xff0b)
+                if !matches!(pid, 0x1012 | 0x6045)
+                    && (i.product.to_ascii_lowercase().contains("mouse")
+                        || i.product.contains("鼠标")) =>
+            {
+                (Mchose, "MCHOSE Device")
+            }
+            (0x1915, 0xae1c | 0xae11, 0xffa0) if i.feature_len >= 32 => {
+                (Nordic, "Ninjutso Sora V2")
+            }
+            (0x5253, 0x1020 | 0x0031, 0xff01) if i.feature_len >= 21 => (Realtek, "MCHOSE Device"),
+            (0x3151, 0x402d, 0xffff)
+                if i.feature_len == 65
+                    && i.usage == 2
+                    && path_number(&i.path, "&mi_") == Some(2) =>
+            {
+                (Lingbao, "LINGBAO M5PRO Max")
+            }
+            (0x1e71, 0x2101 | 0x2129, 0xffca) if i.usage == 1 => (Nzxt, "NZXT Lift Elite"),
+            (0x24ae, 0x1231 | 0x4431, 0xff00..=0xffff) => (Rapoo, "Rapoo VT3 PRO"),
+            _ => return None,
+        }
+    };
+    Some(Adapter {
+        kind,
+        model: None,
+        name,
+    })
+}
+/// --list bypasses this scan-only filter.
+pub fn candidate(vid: u16, _pid: u16) -> bool {
+    matches!(
+        vid,
+        0x045e
+            | 0x373b
+            | 0x3554
+            | 0x1532
+            | 0x0b05
+            | 0x1038
+            | 0x046d
+            | 0x3367
+            | 0x3057
+            | 0x248a
+            | 0x249a
+            | 0x3837
+            | 0xa8a5
+            | 0x1915
+            | 0x5253
+            | 0x3151
+            | 0x1e71
+            | 0x046a
+            | 0x35bb
+            | 0x24ae
+            | 0x1d57
+            | 0x38a6
+            | 0x28de
+            | 0x0ecb
+            | 0x054c
+            | 0x03f0
+            | 0x0951
+            | 0x1b1c
+            | 0x320f
+            | 0x3710
+            | 0x3770
+            | 0x260d
+    ) || models::all()
+        .iter()
+        .any(|m| m.table == Table::F83 && m.number("vid") == i32::from(vid))
+}
+pub fn supported(i: &Interface) -> bool {
+    !i.path.to_ascii_lowercase().contains("bth")
+        && (adapter(i).is_some()
+            || !i.battery_features.is_empty()
+            || events::matches(i)
+            || packets::headset(i).is_some()
+            || packets::special(i)
+            || (i.vid == 0x046d && i.page >= 0xff00 && i.usage == 2))
+}
+fn reading(i: &Interface, slot: &str, label: &str, sample: Sample) -> Reading {
+    let value = sample.value();
+    Reading {
+        device_key: format!("usb:{}:{slot}", key(i)),
+        name: label.to_owned(),
+        identity: format!("{:04X}:{:04X}", i.vid, i.pid),
+        value: if sample.stale { None } else { value },
+        last_known: if sample.stale { value } else { None },
+        detail: if sample.stale {
+            "Cached · receiver has no current reading"
+        } else if sample.approximate {
+            "Receiver · approximate battery level"
+        } else if sample.charging {
+            "Connected via receiver · charging"
+        } else {
+            "Connected via 2.4 GHz"
+        }
+        .into(),
     }
 }
-
-fn send(t: &Transport, i: &Interface, bytes: &[u8]) -> io::Result<()> {
-    t.write_interrupt(&frame(usize::from(i.output_len), bytes))
-}
-fn transact<T>(
-    t: &Transport,
-    i: &Interface,
-    request: &[u8],
-    parse: impl Fn(&[u8]) -> Option<T>,
-    ms: u64,
+fn exchange<T>(
+    channels: &[(&Interface, Transport)],
+    sender: usize,
+    bytes: &[u8],
+    timeout: Duration,
+    decode: impl Fn(&[u8]) -> Option<T>,
 ) -> io::Result<Option<T>> {
-    drain(t);
-    send(t, i, request)?;
-    receive(t, parse, Duration::from_millis(ms))
+    let Some((info, transport)) = channels.get(sender) else {
+        return Ok(None);
+    };
+    for (_, t) in channels {
+        for _ in 0..8 {
+            if t.read(Duration::from_millis(1))?.is_none() {
+                break;
+            }
+        }
+    }
+    let mut request = bytes.to_vec();
+    request.resize(usize::from(info.output_len).max(bytes.len()), 0);
+    transport.write_interrupt(&request)?;
+    let end = Instant::now() + timeout;
+    while Instant::now() < end {
+        for (_, transport) in channels {
+            let remaining = end.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            if let Some(bytes) = transport.read(remaining.min(Duration::from_millis(15)))?
+                && let Some(result) = decode(&bytes)
+            {
+                return Ok(Some(result));
+            }
+        }
+    }
+    Ok(None)
 }
-fn drain(t: &Transport) {
-    for _ in 0..32 {
-        if !matches!(t.read(Duration::from_millis(1)), Ok(Some(_))) {
+pub fn query(infos: &[Interface], publish: &impl Fn(Vec<Reading>)) {
+    if infos.first().is_some_and(|i| i.vid == 0x046d) {
+        hidpp::query(infos, publish);
+        return;
+    }
+    if let Some(values) = packets::query_special(infos) {
+        publish(values);
+        return;
+    }
+    for info in infos {
+        if let Some(value) = packets::query_headset(info, infos) {
+            publish(vec![value]);
+            return;
+        }
+        let Some(adapter) = adapter(info) else {
+            continue;
+        };
+        if let Ok(Some(sample)) = packets::query(info, adapter) {
+            publish(vec![reading(info, "device", adapter.name, sample)]);
+            return;
+        }
+    }
+    for i in infos.iter().filter(|i| !i.battery_features.is_empty()) {
+        if let Ok(t) = Transport::open_collection(i)
+            && let Ok(Some(percent)) = t.battery_percent(i)
+            && let Some(sample) = Sample::percent(percent, false)
+        {
+            let name = if i.product.is_empty() {
+                "Wireless Device"
+            } else {
+                &i.product
+            };
+            publish(vec![reading(i, "device", name, sample)]);
             break;
         }
     }
 }
-fn receive<T>(
-    t: &Transport,
-    parse: impl Fn(&[u8]) -> Option<T>,
-    timeout: Duration,
-) -> io::Result<Option<T>> {
-    t.receive(timeout, parse)
-}
+pub use events::Reports;
 
-/// Retains passive listeners; request/reply queries run concurrently per physical receiver.
-#[derive(Default)]
-pub struct Scanner {
-    pushes: HashMap<String, push::Listener>,
-    notify: Option<push::Notify>,
-    known: HashMap<String, Vec<(Reading, Instant)>>,
-}
-impl std::fmt::Debug for Scanner {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ReceiverScanner")
-            .field("listeners", &self.pushes.len())
-            .finish()
+/// Generic HID fallback only uses charge usages found in this collection's descriptor.
+pub fn standard_reading(i: &Interface) -> Reading {
+    let percent = Transport::open_collection(i)
+        .and_then(|t| t.battery_percent(i))
+        .ok()
+        .flatten();
+    let sample = Sample {
+        percent,
+        ..Sample::default()
+    };
+    let label = if i.product.is_empty() {
+        "Wireless Device"
+    } else {
+        &i.product
+    };
+    let mut value = reading(i, "device", label, sample);
+    if percent.is_none() {
+        value.detail = "No current HID battery report".into();
     }
-}
-impl Scanner {
-    pub fn set_notify(&mut self, notify: impl Fn() + Send + Sync + 'static) {
-        self.notify = Some(std::sync::Arc::new(notify));
-    }
-    pub fn scan(&mut self, interfaces: &[Interface]) -> Vec<Reading> {
-        self.pushes
-            .retain(|path, _| interfaces.iter().any(|i| i.path == *path));
-        let mut groups: HashMap<String, Vec<&Interface>> = HashMap::new();
-        for i in interfaces {
-            // Existing drivers retain ownership of the locally validated ATK and AULA endpoints.
-            if (i.vid == 0x3554 && i.pid == 0xfa09)
-                || (i.vid == 0x373b && i.pid == 0x1216 && i.page == 0xff05)
-            {
-                continue;
-            }
-            if let Some(kind) = push::find(i) {
-                if !self.pushes.contains_key(&i.path)
-                    && let Ok(listener) =
-                        push::Listener::start(i.clone(), kind, self.notify.clone())
-                {
-                    self.pushes.insert(i.path.clone(), listener);
-                }
-            } else if !i.path.to_ascii_lowercase().contains("bth") && supported(i) {
-                groups.entry(group(i)).or_default().push(i);
-            }
-        }
-        let mut readings = thread::scope(|scope| {
-            let mut jobs = Vec::new();
-            for (key, group) in &groups {
-                let group = group.as_slice();
-                if let Ok(job) = thread::Builder::new()
-                    .name("receiver-query".into())
-                    .spawn_scoped(scope, move || (key.clone(), query::group(group)))
-                {
-                    jobs.push(job);
-                }
-            }
-            let mut result = Vec::new();
-            self.known.retain(|key, _| groups.contains_key(key));
-            for (key, mut fresh) in jobs.into_iter().filter_map(|job| job.join().ok()) {
-                let now = Instant::now();
-                let previous = self.known.entry(key).or_default();
-                for (old, at) in previous.iter() {
-                    if now.saturating_duration_since(*at) < Duration::from_secs(1800)
-                        && !fresh.iter().any(|r| r.device_key == old.device_key)
-                    {
-                        let mut cached = old.clone();
-                        cached.value = None;
-                        cached.last_known = old.value.or(old.last_known);
-                        cached.detail = "No reply · last known battery".into();
-                        fresh.push(cached);
-                    }
-                }
-                let next = fresh
-                    .iter()
-                    .cloned()
-                    .map(|r| {
-                        let at = if r.value.is_some() {
-                            now
-                        } else {
-                            previous
-                                .iter()
-                                .find(|(old, _)| old.device_key == r.device_key)
-                                .map_or(now, |(_, at)| *at)
-                        };
-                        (r, at)
-                    })
-                    .collect();
-                *previous = next;
-                result.extend(fresh);
-            }
-            result
-        });
-        if self.notify.is_none() && !self.pushes.is_empty() {
-            let deadline = Instant::now() + Duration::from_secs(3);
-            while Instant::now() < deadline
-                && self.pushes.values().any(|p| {
-                    p.reading()
-                        .is_none_or(|r| r.value.is_none() && r.last_known.is_none())
-                })
-            {
-                thread::sleep(Duration::from_millis(25));
-            }
-        }
-        readings.extend(self.pushes.values().filter_map(push::Listener::reading));
-        let native = readings
-            .iter()
-            .filter(|r| r.value.is_some())
-            .map(|r| r.identity.clone())
-            .collect::<Vec<_>>();
-        readings.extend(gaming::read(interfaces, &native));
-        // Hide an asleep receiver only when its documented cable counterpart answered.
-        readings.retain(|r| r.value.is_some() || !shadowed(&r.identity, &native));
-        readings.sort_by(|a, b| {
-            a.device_key
-                .cmp(&b.device_key)
-                .then_with(|| b.value.is_some().cmp(&a.value.is_some()))
-        });
-        readings.dedup_by(|a, b| a.device_key == b.device_key);
-        readings
-    }
-}
-
-fn shadowed(identity: &str, active: &[String]) -> bool {
-    catalog::TWINS.iter().any(|(vid, receiver, cable)| {
-        identity == format!("{vid:04X}:{receiver:04X}")
-            && active.contains(&format!("{vid:04X}:{cable:04X}"))
-    }) || catalog::F83.iter().any(|m| {
-        m.receiver >= 0
-            && identity == format!("{:04X}:{:04X}", m.vid, m.receiver)
-            && active.contains(&format!("{:04X}:{:04X}", m.vid, m.pid))
-    })
-}
-
-fn supported(i: &Interface) -> bool {
-    find(i).is_some()
-        || headsets::supported(i)
-        || !i.battery_features.is_empty()
-        || (i.vid == 0x046d && i.page >= 0xff00 && matches!(i.usage, 1 | 2))
-        || (i.vid == 0x1532 && catalog::RAZER.iter().any(|m| m.pid == i.pid))
-        || (i.vid == 0x0b05 && i.pid == 0x1ace)
-        || (i.vid == 0x1b1c && matches!(i.pid, 0x1b7f | 0x0a40 | 0x0a3e | 0x0a3d | 0x0a64 | 0x0a62))
-        || (i.vid == 0x054c
-            && matches!(i.pid, 0x0ce6 | 0x0df2 | 0x05c4 | 0x09cc | 0x0ba0)
-            && i.page == 1
-            && i.usage == 5)
+    value
 }

@@ -38,7 +38,7 @@ impl View<'_> {
             },
             MARGIN + 34,
             10,
-            self.ui.width - MARGIN - 120,
+            self.ui.width - MARGIN - 154,
             30,
             FONT_TITLE,
             WEIGHT_MEDIUM,
@@ -55,6 +55,22 @@ impl View<'_> {
                 WEIGHT_NORMAL,
                 THEME.muted,
             );
+        }
+        if self.ui.page == Page::Devices {
+            let b = self.ui.bounds(Control::Settings);
+            c.fill(
+                b.x,
+                b.y,
+                b.w,
+                b.h,
+                self.button_color(Control::Settings, THEME.background, THEME.border),
+            );
+            let (x, y) = (b.x + b.w / 2, b.h / 2);
+            c.round(x - 7, y - 7, 14, 14, 6, THEME.muted);
+            c.round(x - 4, y - 4, 8, 8, 4, THEME.background);
+            for (dx, dy) in [(0, -9), (0, 9), (-9, 0), (9, 0)] {
+                c.round(x + dx - 2, y + dy - 2, 4, 4, 1, THEME.muted);
+            }
         }
         for control in [Control::Minimize, Control::Close] {
             let b = self.ui.bounds(control);
@@ -92,7 +108,7 @@ impl View<'_> {
                         "Refresh now"
                     },
                 ),
-                (Control::Settings, "Settings"),
+                (Control::Exit, "Exit app"),
             ],
             Page::Settings => &[(Control::Back, "Back"), (Control::Exit, "Exit app")],
         };

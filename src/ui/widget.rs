@@ -3,6 +3,16 @@ pub use super::renderer::WidgetRenderer;
 use super::{devices::reading_status, renderer::Canvas};
 use crate::{drivers::Reading, panel::Bounds, theme::*};
 
+/// Only the two visible rows and overflow count contribute to the widget's pixels.
+pub fn content_changed(previous: &[Reading], next: &[Reading]) -> bool {
+    previous.len() != next.len()
+        || previous.iter().zip(next).take(2).any(|(a, b)| {
+            a.name != b.name
+                || a.value != b.value
+                || (a.value.is_none() && a.last_known != b.last_known)
+        })
+}
+
 pub fn paint_widget(c: &Canvas<'_>, readings: &[Reading], theme: Theme, key: u32) {
     c.clear(key);
     let half = c.height() / 2;

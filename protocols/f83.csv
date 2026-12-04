@@ -1,0 +1,71 @@
+vid,pid,name,cable,old,strict,clamp,interface,receiver
+0x36a7,0xA880,WLmouse Beast X Max,false,false,false,false,-1,-1
+0x36a7,0xA887,WLmouse Beast X,false,false,false,false,-1,-1
+0x36a7,0xA868,WLmouse Beast X Mini Pro,false,false,false,false,-1,-1
+0x373E,0x001E,LAMZU Maya X,false,false,false,false,2,-1
+0x373E,0x001C,LAMZU Maya X,true,false,false,false,2,0x001E
+0x37B0,0x0010,LAMZU Inca,false,false,false,false,2,-1
+0x37B0,0x0009,LAMZU Inca,true,false,false,false,2,0x0010
+0x2023,0xF013,MCHOSE A5 Pro Max,false,false,false,true,-1,-1
+0x2023,0xF015,MCHOSE A5 Pro Max,false,false,false,true,-1,-1
+0x2023,0xF019,MCHOSE A5 Pro Max,true,false,false,true,-1,-1
+0x33e4,0x3854,G-Wolves,false,false,true,false,-1,-1
+0x33e4,0x5418,G-Wolves HTS Plus,true,false,true,false,-1,0x3854
+0x33e4,0x5419,G-Wolves HTS Plus,true,false,true,false,-1,0x3854
+0x33e4,0x5219,G-Wolves HTS Plus Pro,true,false,true,false,-1,0x3854
+0x33e4,0x4718,G-Wolves Lycan,true,false,true,false,-1,0x3854
+0x33e4,0x4719,G-Wolves Lycan,true,false,true,false,-1,0x3854
+0x33e4,0x5618,G-Wolves HTXU,true,false,true,false,-1,0x3854
+0x33e4,0x5619,G-Wolves HTXU,true,false,true,false,-1,0x3854
+0x33e4,0x3619,G-Wolves Fenrir Pro,true,false,true,false,-1,0x3854
+0x33e4,0x3519,G-Wolves Fenrir Asym,true,false,true,false,-1,0x3854
+0x33e4,0x2719,G-Wolves HTX Mini,true,false,true,false,-1,0x3854
+0x33e4,0x4219,G-Wolves WARG,true,false,true,false,-1,0x3854
+0x33e4,0x3817,G-Wolves HTM Plus,false,false,true,false,-1,-1
+0x33e4,0x3808,G-Wolves HTM Plus,true,false,true,false,-1,0x3817
+0x33e4,0x6817,G-Wolves HSK Pro 2.0,false,false,true,false,-1,-1
+0x33e4,0x6808,G-Wolves HSK Pro 2.0,true,false,true,false,-1,0x6817
+0x33e4,0x5617,G-Wolves HTXU,false,false,true,false,-1,-1
+0x33e4,0x5608,G-Wolves HTXU,true,false,true,false,-1,0x5617
+0x33e4,0x3617,G-Wolves Fenrir Pro,false,false,true,false,-1,-1
+0x33e4,0x3608,G-Wolves Fenrir Pro,true,false,true,false,-1,0x3617
+0x33e4,0x3917,G-Wolves VUK,false,true,true,false,-1,-1
+0x33e4,0x3908,G-Wolves VUK,true,true,true,false,-1,0x3917
+0x33e4,0x7913,G-Wolves HT-S2,false,true,true,false,-1,-1
+0x33e4,0x7904,G-Wolves HT-S2,true,true,true,false,-1,0x7913
+0x33e4,0x3717,G-Wolves Fenrir Max,false,true,true,false,-1,-1
+0x33e4,0x3708,G-Wolves Fenrir Max,true,true,true,false,-1,0x3717
+0x33e4,0x5317,G-Wolves HTS Ultra,false,true,true,false,-1,-1
+0x33e4,0x5308,G-Wolves HTS Ultra,true,true,true,false,-1,0x5317
+0x33e4,0x7713,G-Wolves HTR,false,true,true,false,-1,-1
+0x33e4,0x7704,G-Wolves HTR,true,true,true,false,-1,0x7713
+0x33e4,0x3517,G-Wolves Fenrir,false,true,true,false,-1,-1
+0x33e4,0x3508,G-Wolves Fenrir,true,true,true,false,-1,0x3517
+0x33e4,0x7917,G-Wolves HT-S2 Pro,false,true,true,false,-1,-1
+0x33e4,0x7908,G-Wolves HT-S2 Pro,true,true,true,false,-1,0x7917
+0x33e4,0x5817,G-Wolves HSK Pro,false,true,true,false,-1,-1
+0x33e4,0x5808,G-Wolves HSK Pro,true,true,true,false,-1,0x5817
+0x33e4,0x5807,G-Wolves HSK Pro,false,true,true,false,-1,-1
+0x33e4,0x2717,G-Wolves HTX Mini,false,true,true,false,-1,-1
+0x33e4,0x2708,G-Wolves HTX Mini,true,true,true,false,-1,0x2717
+0x33e4,0x5417,G-Wolves HTS Plus,false,true,true,false,-1,-1
+0x33e4,0x5408,G-Wolves HTS Plus,true,true,true,false,-1,0x5417
+0x33e4,0x5407,G-Wolves HTS Plus,false,true,true,false,-1,-1
+0x33e4,0x5717,G-Wolves HTX,false,true,true,false,-1,-1
+0x33e4,0x5708,G-Wolves HTX,true,true,true,false,-1,0x5717
+0x33e4,0x5707,G-Wolves HTX,false,true,true,false,-1,-1
+0x33e4,0x5917,G-Wolves HSK Plus,false,true,true,false,-1,-1
+0x33e4,0x5908,G-Wolves HSK Plus,true,true,true,false,-1,0x5917
+0x33e4,0x5907,G-Wolves HSK Plus,false,true,true,false,-1,-1
+0x33e4,0x7203,G-Wolves HSK Lite,false,true,true,false,-1,-1
+0x33e4,0x7204,G-Wolves HSK Lite,true,true,true,false,-1,0x7203
+0x33e4,0x7717,G-Wolves HTR Pro,false,true,true,false,-1,-1
+0x33e4,0x7708,G-Wolves HTR Pro,true,true,true,false,-1,0x7717
+0x33e4,0x5803,G-Wolves HSK Pro ACE,false,true,true,false,-1,-1
+0x33e4,0x5804,G-Wolves HSK Pro ACE,true,true,true,false,-1,0x5803
+0x33e4,0x5403,G-Wolves HTS Plus ACE,false,true,true,false,-1,-1
+0x33e4,0x5404,G-Wolves HTS Plus ACE,true,true,true,false,-1,0x5403
+0x33e4,0x5703,G-Wolves HTX ACE,false,true,true,false,-1,-1
+0x33e4,0x5704,G-Wolves HTX ACE,true,true,true,false,-1,0x5703
+0x33e4,0x5903,G-Wolves HSK Plus ACE,false,true,true,false,-1,-1
+0x33e4,0x5904,G-Wolves HSK Plus ACE,true,true,true,false,-1,0x5903

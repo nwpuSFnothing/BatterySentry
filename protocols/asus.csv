@@ -1,0 +1,56 @@
+pid,name,family,interface,report,steps,level_at,collection
+0x18E5,ROG Chakram,0,0,0,true,5,-1
+0x18E3,ROG Chakram,0,0,0,true,5,-1
+0x1960,ROG Keris Wireless,0,0,0,true,5,-1
+0x195E,ROG Keris Wireless,0,0,0,true,5,-1
+0x1A59,ROG Keris Wireless EVA Edition,0,0,0,true,5,-1
+0x1A57,ROG Keris Wireless EVA Edition,0,0,0,true,5,-1
+0x1908,ROG Pugio II,0,0,0,true,5,-1
+0x1906,ROG Pugio II,0,0,0,true,5,-1
+0x1949,ROG Strix Impact II Wireless,0,0,0,true,5,-1
+0x1947,ROG Strix Impact II Wireless,0,0,0,true,5,-1
+0x18A0,ROG Gladius II Wireless,0,2,0,true,5,-1
+0x18B4,ROG Strix Carry,0,1,0,true,7,-1
+0x1A72,ROG Gladius III Aimpoint,0,0,0,false,5,-1
+0x1A70,ROG Gladius III Aimpoint,0,0,0,false,5,-1
+0x1B0C,ROG Gladius III Aimpoint EVA-02,0,0,0,false,5,-1
+0x1B0A,ROG Gladius III Aimpoint EVA-02,0,0,0,false,5,-1
+0x197F,ROG Gladius III Wireless,0,0,0,false,5,-1
+0x197D,ROG Gladius III Wireless,0,0,0,false,5,-1
+0x1A1A,ROG Chakram X,0,0,0,false,5,-1
+0x1A18,ROG Chakram X,0,0,0,false,5,-1
+0x1A94,ROG Harpe Ace Aim Lab Edition,0,0,0,false,5,-1
+0x1A92,ROG Harpe Ace Aim Lab Edition,0,0,0,false,5,-1
+0x1B67,ROG Harpe Ace Extreme,0,0,0,false,5,-1
+0x1B63,ROG Harpe Ace Mini,0,0,0,false,5,-1
+0x1A68,ROG Keris Wireless Aimpoint,0,0,0,false,5,-1
+0x1A66,ROG Keris Wireless Aimpoint,0,0,0,false,5,-1
+0x1979,ROG Spatha X,0,0,0,false,5,-1
+0x1977,ROG Spatha X,0,0,0,false,5,-1
+0x19F4,TUF Gaming M4 Wireless,0,0,0,false,5,-1
+0x1A8D,TX Gaming Mouse,0,0,0,false,5,-1
+0x1AF5,TX Gaming Mini,0,0,0,false,5,-1
+0x1AF3,TX Gaming Mini,0,0,0,false,5,-1
+0x1C57,TUF Gaming Mini Miku,0,0,0,false,5,-1
+0x1C56,TUF Gaming Mini Miku,0,0,0,false,5,-1
+0x1C69,ROG Harpe II Ace,0,0,0,false,5,-1
+0x1AD0,ROG Harpe II Ace,0,2,0x03,false,5,3
+0x1B16,ROG Keris II Ace,0,0,0,false,5,-1
+0x1C0C,ROG Keris II Origin,0,0,0,false,5,-1
+0x1D4C,ROG Keris II Origin KJP,0,0,0,false,5,-1
+0x1A24,ASUS MD200,0,2,0,false,5,-1
+0x1CD3,ASUS MD301,0,3,0,false,5,-1
+0x1CD5,ASUS MD301,0,3,0,false,5,-1
+0x1A83,ROG Azoth,1,1,0,false,6,-1
+0x1A85,ROG Azoth,1,1,0,false,6,-1
+0x1B3F,ROG Azoth Extreme,1,1,0,false,6,-1
+0x1CEF,ROG Azoth Extreme SE,1,1,0,false,6,-1
+0x1C24,ROG Azoth X,1,1,0,false,6,-1
+0x1C25,ROG Azoth X,1,1,0,false,6,-1
+0x193C,ROG Falchion,1,1,0,false,11,-1
+0x193E,ROG Falchion,1,1,0,false,11,-1
+0x1AAE,ROG Strix Scope II 96 Wireless,1,1,0,false,6,-1
+0x1B78,ROG Strix Scope II 96 RX Wireless,1,1,0,false,6,-1
+0x1AFA,ROG Delta II,2,-1,0xCC,false,6,-1
+0x1D41,ROG Delta II,2,-1,0xCC,false,6,-1
+0x1B84,ROG Pelta,2,-1,0xCC,false,6,-1

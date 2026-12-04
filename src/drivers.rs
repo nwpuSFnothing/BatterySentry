@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reading {
     pub device_key: String,
     pub last_known: Option<BatteryValue>,
@@ -24,10 +24,12 @@ impl Reading {
             Some(BatteryValue::Percent(n)) => format!("{n}%"),
             Some(BatteryValue::PercentCharging(n)) => format!("{n}% ⚡"),
             Some(BatteryValue::Charging) => "Charging".into(),
+            Some(BatteryValue::Level(level)) => level.label().into(),
             None => match self.last_known {
                 Some(BatteryValue::Percent(n)) => format!("~{n}%"),
                 Some(BatteryValue::PercentCharging(n)) => format!("~{n}%"),
                 Some(BatteryValue::Charging) => "~Charging".into(),
+                Some(BatteryValue::Level(level)) => format!("~{}", level.label()),
                 None => "--".into(),
             },
         }
@@ -190,64 +192,179 @@ struct CachedIdentity {
     checked: Instant,
 }
 
-/// Long-lived only in the battery worker. Each task owns its HID transport.
+/// The worker owns descriptor/identity caches; query threads only publish messages.
 #[derive(Debug, Default)]
 pub struct Scanner {
     identities: HashMap<String, CachedIdentity>,
-    receivers: crate::receivers::Scanner,
+    interfaces: Option<(Vec<Interface>, Instant)>,
+    reports: crate::receivers::Reports,
+    previous: HashMap<String, (Reading, Instant)>,
+    xbox_receiver: bool,
+    xbox_checked: Option<Instant>,
+    standard_interfaces: Option<Vec<Interface>>,
 }
 impl Scanner {
-    pub fn set_notify(&mut self, notify: impl Fn() + Send + Sync + 'static) {
-        self.receivers.set_notify(notify);
+    pub fn set_notify(&mut self, notify: impl Fn(Reading) + Send + Sync + 'static) {
+        self.reports.set_notify(notify);
     }
     pub fn invalidate_identities(&mut self) {
         self.identities.clear();
+        self.interfaces = None;
+        self.standard_interfaces = None;
+        self.xbox_checked = None;
     }
-
     pub fn scan(&mut self) -> io::Result<Vec<Reading>> {
-        let mut interfaces = hid::enumerate()?;
-        // Enumeration order can change on hotplug; stable keys keep list/scroll stable.
-        interfaces.sort_by(|a, b| a.path.cmp(&b.path));
-        interfaces.dedup_by(|a, b| a.path == b.path);
-        self.identities
-            .retain(|key, _| interfaces.iter().any(|i| &i.path == key));
-        let drivers = registry();
+        self.scan_with(|_| {})
+    }
+    pub fn scan_with(&mut self, mut publish: impl FnMut(Reading)) -> io::Result<Vec<Reading>> {
         let now = Instant::now();
-        let outcomes = thread::scope(|scope| {
-            let mut jobs = Vec::new();
-            let mut results = Vec::new();
+        let interfaces = match &self.interfaces {
+            Some((infos, at)) if now.saturating_duration_since(*at) < Duration::from_secs(60) => {
+                infos.clone()
+            }
+            _ => {
+                let mut infos = hid::enumerate_matching(crate::receivers::candidate)?;
+                infos.sort_by(|a, b| a.path.cmp(&b.path));
+                infos.dedup_by(|a, b| a.path == b.path);
+                self.standard_interfaces = None;
+                self.interfaces = Some((infos.clone(), now));
+                infos
+            }
+        };
+        self.identities
+            .retain(|path, _| interfaces.iter().any(|i| &i.path == path));
+        self.reports.sync(&interfaces)?;
+        let mut values: HashMap<String, Reading> = self
+            .reports
+            .readings()
+            .into_iter()
+            .map(|r| (r.device_key.clone(), r))
+            .collect();
+        // Keep only attached receiver histories, and do not renew their age on cache reads.
+        self.previous.retain(|_, (r, at)| {
+            now.saturating_duration_since(*at) <= Duration::from_secs(1800)
+                && interfaces.iter().any(|i| {
+                    r.device_key == i.path
+                        || r.device_key
+                            .starts_with(&format!("usb:{}:", crate::receivers::key(i)))
+                })
+        });
+        for (key, (old, _)) in &self.previous {
+            if values.contains_key(key) {
+                continue;
+            }
+            let mut cached = old.clone();
+            cached.last_known = cached.value.or(cached.last_known);
+            cached.value = None;
+            cached.detail = "Cached · waiting for receiver".into();
+            values.insert(key.clone(), cached);
+        }
+        enum Message {
+            Value(Reading),
+            Identity(String, Option<CachedIdentity>),
+            Descriptors(Vec<Interface>),
+        }
+        let drivers = registry();
+        let identities = &self.identities;
+        let mut next_identities = Vec::new();
+        let standard_interfaces = self.standard_interfaces.clone();
+        let mut next_standard = None;
+        thread::scope(|scope| -> io::Result<()> {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut groups: HashMap<String, Vec<Interface>> = HashMap::new();
             for iface in &interfaces {
-                let Some(driver) = drivers.iter().find(|d| d.matches(iface)) else {
-                    continue;
-                };
-                let cached = self.identities.get(&iface.path);
-                let driver = driver.as_ref();
-                match thread::Builder::new()
-                    .name(format!("query-{}", driver.brand()))
-                    .spawn_scoped(scope, move || scan_interface(driver, iface, cached, now))
-                {
-                    Ok(job) => jobs.push(job),
-                    Err(_) => results.push(scan_interface(driver, iface, cached, now)),
+                if let Some(driver) = drivers.iter().find(|d| d.matches(iface)) {
+                    let driver = driver.as_ref();
+                    let sender = tx.clone();
+                    let cached = identities.get(&iface.path);
+                    thread::Builder::new()
+                        .name(format!("query-{}", driver.brand()))
+                        .spawn_scoped(scope, move || {
+                            let (reading, identity) =
+                                scan_interface(driver, iface, cached, now, |r| {
+                                    let _ = sender.send(Message::Value(r));
+                                });
+                            let _ = sender.send(Message::Value(reading));
+                            let _ = sender.send(Message::Identity(iface.path.clone(), identity));
+                        })?;
+                } else if crate::receivers::supported(iface) {
+                    groups
+                        .entry(crate::receivers::key(iface))
+                        .or_default()
+                        .push(iface.clone());
                 }
             }
-            for job in jobs {
-                results.push(
-                    job.join()
-                        .map_err(|_| io::Error::other("device query thread panicked"))?,
-                );
+            for infos in groups.into_values() {
+                let sender = tx.clone();
+                thread::Builder::new()
+                    .name("receiver-query".into())
+                    .spawn_scoped(scope, move || {
+                        crate::receivers::query(&infos, &|readings| {
+                            for r in readings {
+                                let _ = sender.send(Message::Value(r));
+                            }
+                        });
+                    })?;
             }
-            Ok::<_, io::Error>(results)
+            let generic = tx.clone();
+            thread::Builder::new()
+                .name("standard-hid-battery".into())
+                .spawn_scoped(scope, move || {
+                    let interfaces = standard_interfaces.unwrap_or_else(|| {
+                        hid::enumerate_matching(|vid, pid| !crate::receivers::candidate(vid, pid))
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|i| {
+                                !i.battery_features.is_empty()
+                                    && !i.path.to_ascii_lowercase().contains("bth")
+                            })
+                            .collect()
+                    });
+                    for i in &interfaces {
+                        let reading = crate::receivers::standard_reading(i);
+                        let _ = generic.send(Message::Value(reading));
+                    }
+                    let _ = generic.send(Message::Descriptors(interfaces));
+                })?;
+            drop(tx);
+            for message in rx {
+                match message {
+                    Message::Value(reading) => {
+                        values.insert(reading.device_key.clone(), reading.clone());
+                        publish(reading);
+                    }
+                    Message::Identity(key, identity) => next_identities.push((key, identity)),
+                    Message::Descriptors(interfaces) => next_standard = Some(interfaces),
+                }
+            }
+            Ok(())
         })?;
-        let mut readings = Vec::with_capacity(outcomes.len());
-        for (reading, cached) in outcomes {
-            if let Some(cached) = cached {
-                self.identities.insert(reading.device_key.clone(), cached);
-            } else {
-                self.identities.remove(&reading.device_key);
-            }
-            readings.push(reading);
+        self.standard_interfaces = next_standard;
+        for reading in self.reports.readings() {
+            values.insert(reading.device_key.clone(), reading);
         }
-        readings.extend(self.receivers.scan(&interfaces));
+        for (key, identity) in next_identities {
+            if let Some(identity) = identity {
+                self.identities.insert(key, identity);
+            }
+        }
+        for reading in values.values().filter(|r| r.value.is_some()) {
+            self.previous
+                .insert(reading.device_key.clone(), (reading.clone(), now));
+        }
+        if self
+            .xbox_checked
+            .is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(60))
+        {
+            self.xbox_receiver = crate::controllers::receiver_present();
+            self.xbox_checked = Some(now);
+        }
+        if self.xbox_receiver {
+            for reading in crate::controllers::read(&interfaces) {
+                values.insert(reading.device_key.clone(), reading);
+            }
+        }
+        let mut readings: Vec<_> = values.into_values().collect();
         readings.sort_by(|a, b| a.device_key.cmp(&b.device_key));
         Ok(readings)
     }
@@ -258,61 +375,66 @@ fn scan_interface(
     iface: &Interface,
     cached: Option<&CachedIdentity>,
     now: Instant,
+    publish: impl Fn(Reading),
 ) -> (Reading, Option<CachedIdentity>) {
     let mut identity_cache = cached.cloned();
-    let result = Transport::open(iface).and_then(|t| {
-        // Battery first: identity timeouts/errors never discard an available reading.
-        let battery = driver.query(&t)?;
-        if battery.is_some() {
-            let reusable = cached.filter(|c| {
-                let ttl = if c.identity.as_ref().is_some_and(|id| id.model.is_some()) {
-                    300
-                } else {
-                    60
-                };
-                now.saturating_duration_since(c.checked) < Duration::from_secs(ttl)
-            });
-            identity_cache = Some(reusable.cloned().unwrap_or_else(|| CachedIdentity {
-                identity: driver.identify(&t).ok().flatten(),
-                checked: now,
-            }));
-        }
-        Ok(battery)
-    });
-    let resolved = identity_cache.as_ref().and_then(|c| c.identity.as_ref());
-    let name = resolved.map_or_else(
-        || format!("{} Device", driver.brand()),
-        |id| id.display_name(driver.brand()),
-    );
-    let identity = format!(
-        "{:04X}:{:04X}{}",
-        iface.vid,
-        iface.pid,
-        resolved.map_or_else(String::new, |id| format!(" · {}", id.code))
-    );
-    let (value, detail) = match result {
-        Ok(Some(v)) => (
-            Some(v),
-            match v {
-                BatteryValue::Charging => "Cable connected · percentage unavailable".into(),
-                BatteryValue::Percent(_) => "Connected via 2.4 GHz".into(),
-                BatteryValue::PercentCharging(_) => "Connected via 2.4 GHz · charging".into(),
-            },
+    let mut reading = Reading {
+        device_key: iface.path.clone(),
+        last_known: None,
+        name: cached.and_then(|c| c.identity.as_ref()).map_or_else(
+            || format!("{} Device", driver.brand()),
+            |id| id.display_name(driver.brand()),
         ),
-        Ok(None) => (None, "No reply · wake the device and refresh".into()),
-        Err(e) => (None, e.to_string()),
+        identity: format!("{:04X}:{:04X}", iface.vid, iface.pid),
+        value: None,
+        detail: String::new(),
     };
-    (
-        Reading {
-            device_key: iface.path.clone(),
-            last_known: None,
-            name,
-            identity,
-            value,
-            detail,
-        },
-        identity_cache,
-    )
+    match Transport::open(iface) {
+        Ok(transport) => {
+            match driver.query(&transport) {
+                Ok(value) => reading.value = value,
+                Err(e) => reading.detail = e.to_string(),
+            }
+            if let Some(value) = reading.value {
+                reading.detail = if value.charging() {
+                    "Receiver connected · charging"
+                } else {
+                    "Connected via 2.4 GHz"
+                }
+                .into();
+                publish(reading.clone());
+                let reusable = cached.is_some_and(|c| {
+                    now.saturating_duration_since(c.checked)
+                        < Duration::from_secs(
+                            if c.identity.as_ref().is_some_and(|id| id.model.is_some()) {
+                                300
+                            } else {
+                                60
+                            },
+                        )
+                });
+                if !reusable {
+                    identity_cache = Some(CachedIdentity {
+                        // A failed optional identity refresh must not erase a previously known name.
+                        identity: driver
+                            .identify(&transport)
+                            .ok()
+                            .flatten()
+                            .or_else(|| cached.and_then(|c| c.identity.clone())),
+                        checked: now,
+                    });
+                }
+            } else if reading.detail.is_empty() {
+                reading.detail = "No reply · wake the device and refresh".into();
+            }
+        }
+        Err(e) => reading.detail = e.to_string(),
+    }
+    if let Some(id) = identity_cache.as_ref().and_then(|c| c.identity.as_ref()) {
+        reading.name = id.display_name(driver.brand());
+        reading.identity.push_str(&format!(" · {}", id.code));
+    }
+    (reading, identity_cache)
 }
 
 pub fn scan() -> io::Result<Vec<Reading>> {
@@ -325,21 +447,23 @@ impl ReadingCache {
     pub fn apply(&mut self, readings: &mut [Reading], now: Instant) {
         self.0
             .retain(|key, _| readings.iter().any(|r| &r.device_key == key));
-        for r in readings {
-            let receiver_cached = r.last_known.take();
-            if let Some(value) = r.value {
-                self.0.insert(r.device_key.clone(), (value, now));
-            } else if let Some(&(value, time)) = self.0.get(&r.device_key) {
-                let age = now.saturating_duration_since(time);
-                if age <= Duration::from_secs(1800) {
-                    r.last_known = Some(value);
-                    r.detail = format!(
-                        "Last read {}s ago · wake the device and refresh",
-                        age.as_secs()
-                    );
-                }
+        for reading in readings {
+            self.update(reading, now);
+        }
+    }
+    pub fn update(&mut self, reading: &mut Reading, now: Instant) {
+        if let Some(value) = reading.value {
+            self.0.insert(reading.device_key.clone(), (value, now));
+            reading.last_known = None;
+        } else if let Some(&(value, time)) = self.0.get(&reading.device_key) {
+            let age = now.saturating_duration_since(time);
+            reading.last_known = if age <= Duration::from_secs(1800) {
+                Some(value)
             } else {
-                r.last_known = receiver_cached;
+                None
+            };
+            if reading.last_known.is_some() {
+                reading.detail = format!("Cached · last read {}s ago", age.as_secs());
             }
         }
     }

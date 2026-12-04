@@ -81,13 +81,13 @@ impl Panel {
         let inner = self.width - 2 * MARGIN;
         match control {
             Control::Close => Bounds {
-                x: self.width - 40,
+                x: self.width - CONTROL_SIZE,
                 y: 0,
                 w: 40,
                 h: 40,
             },
             Control::Minimize => Bounds {
-                x: self.width - 80,
+                x: self.width - 2 * CONTROL_SIZE,
                 y: 0,
                 w: 40,
                 h: 40,
@@ -111,10 +111,10 @@ impl Panel {
                 h: BUTTON_HEIGHT,
             },
             Control::Settings => Bounds {
-                x: self.width - MARGIN - 100,
-                y: f + 12,
-                w: 100,
-                h: BUTTON_HEIGHT,
+                x: self.width - 3 * CONTROL_SIZE,
+                y: 0,
+                w: CONTROL_SIZE,
+                h: CONTROL_SIZE,
             },
             Control::Back => Bounds {
                 x: MARGIN,
@@ -154,6 +154,7 @@ impl Panel {
                 Control::Close,
                 Control::Refresh,
                 Control::Settings,
+                Control::Exit,
             ],
             Page::Settings => &[
                 Control::Minimize,
