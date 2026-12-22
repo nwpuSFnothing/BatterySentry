@@ -1,0 +1,662 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "asus"
+pid = 0x18E5
+name = "ROG Chakram"
+family = 0
+interface = 0
+report = 0
+steps = true
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x18E3
+name = "ROG Chakram"
+family = 0
+interface = 0
+report = 0
+steps = true
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1960
+name = "ROG Keris Wireless"
+family = 0
+interface = 0
+report = 0
+steps = true
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x195E
+name = "ROG Keris Wireless"
+family = 0
+interface = 0
+report = 0
+steps = true
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1A59
+name = "ROG Keris Wireless EVA Edition"
+family = 0
+interface = 0
+report = 0
+steps = true
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1A57
+name = "ROG Keris Wireless EVA Edition"
+family = 0
+interface = 0
+report = 0
+steps = true
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1908
+name = "ROG Pugio II"
+family = 0
+interface = 0
+report = 0
+steps = true
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1906
+name = "ROG Pugio II"
+family = 0
+interface = 0
+report = 0
+steps = true
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1949
+name = "ROG Strix Impact II Wireless"
+family = 0
+interface = 0
+report = 0
+steps = true
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1947
+name = "ROG Strix Impact II Wireless"
+family = 0
+interface = 0
+report = 0
+steps = true
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x18A0
+name = "ROG Gladius II Wireless"
+family = 0
+interface = 2
+report = 0
+steps = true
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x18B4
+name = "ROG Strix Carry"
+family = 0
+interface = 1
+report = 0
+steps = true
+level_at = 7
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1A72
+name = "ROG Gladius III Aimpoint"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1A70
+name = "ROG Gladius III Aimpoint"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1B0C
+name = "ROG Gladius III Aimpoint EVA-02"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1B0A
+name = "ROG Gladius III Aimpoint EVA-02"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x197F
+name = "ROG Gladius III Wireless"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x197D
+name = "ROG Gladius III Wireless"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1A1A
+name = "ROG Chakram X"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1A18
+name = "ROG Chakram X"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1A94
+name = "ROG Harpe Ace Aim Lab Edition"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1A92
+name = "ROG Harpe Ace Aim Lab Edition"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1B67
+name = "ROG Harpe Ace Extreme"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1B63
+name = "ROG Harpe Ace Mini"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1A68
+name = "ROG Keris Wireless Aimpoint"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1A66
+name = "ROG Keris Wireless Aimpoint"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1979
+name = "ROG Spatha X"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1977
+name = "ROG Spatha X"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x19F4
+name = "TUF Gaming M4 Wireless"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1A8D
+name = "TX Gaming Mouse"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1AF5
+name = "TX Gaming Mini"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1AF3
+name = "TX Gaming Mini"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1C57
+name = "TUF Gaming Mini Miku"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1C56
+name = "TUF Gaming Mini Miku"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1C69
+name = "ROG Harpe II Ace"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1AD0
+name = "ROG Harpe II Ace"
+family = 0
+interface = 2
+report = 0x03
+steps = false
+level_at = 5
+collection = 3
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1B16
+name = "ROG Keris II Ace"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1C0C
+name = "ROG Keris II Origin"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1D4C
+name = "ROG Keris II Origin KJP"
+family = 0
+interface = 0
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1A24
+name = "ASUS MD200"
+family = 0
+interface = 2
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1CD3
+name = "ASUS MD301"
+family = 0
+interface = 3
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1CD5
+name = "ASUS MD301"
+family = 0
+interface = 3
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1A83
+name = "ROG Azoth"
+family = 1
+interface = 1
+report = 0
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1A85
+name = "ROG Azoth"
+family = 1
+interface = 1
+report = 0
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1B3F
+name = "ROG Azoth Extreme"
+family = 1
+interface = 1
+report = 0
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1CEF
+name = "ROG Azoth Extreme SE"
+family = 1
+interface = 1
+report = 0
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1C24
+name = "ROG Azoth X"
+family = 1
+interface = 1
+report = 0
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1C25
+name = "ROG Azoth X"
+family = 1
+interface = 1
+report = 0
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x193C
+name = "ROG Falchion"
+family = 1
+interface = 1
+report = 0
+steps = false
+level_at = 11
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x193E
+name = "ROG Falchion"
+family = 1
+interface = 1
+report = 0
+steps = false
+level_at = 11
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1AAE
+name = "ROG Strix Scope II 96 Wireless"
+family = 1
+interface = 1
+report = 0
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1B78
+name = "ROG Strix Scope II 96 RX Wireless"
+family = 1
+interface = 1
+report = 0
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1AFA
+name = "ROG Delta II"
+family = 2
+interface = -1
+report = 0xCC
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1D41
+name = "ROG Delta II"
+family = 2
+interface = -1
+report = 0xCC
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "asus"
+pid = 0x1B84
+name = "ROG Pelta"
+family = 2
+interface = -1
+report = 0xCC
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05

@@ -1,0 +1,74 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[models]]
+receiver = "atk-nk-receiver"
+cid = 2
+mid = [4, 13]
+name = "ATK A9 Plus NK"
+
+[[models]]
+receiver = "atk-nk-receiver"
+cid = 2
+mid = [25]
+name = "ATK U2 Plus NK"
+
+[[models]]
+receiver = "atk-nk-receiver"
+cid = 2
+mid = [5, 21]
+name = "VXE V3 NK"
+
+[[models]]
+receiver = "atk-nk-receiver"
+cid = 2
+mid = [6, 30]
+name = "VXE V3 PRO NK"
+
+[[models]]
+receiver = "atk-nk-receiver"
+cid = 2
+mid = [7]
+name = "VXE V3 Plus"
+
+[[models]]
+receiver = "atk-nk-receiver"
+cid = 2
+mid = [15]
+name = "VXE V3 PRO Max"
+
+[[models]]
+receiver = "atk-nk-receiver"
+cid = 2
+mid = [8]
+name = "VXE R1 NK"
+
+[[models]]
+receiver = "atk-nk-receiver"
+cid = 2
+mid = [9, 31]
+name = "VXE R1 S NK"
+
+[[models]]
+receiver = "atk-nk-receiver"
+cid = 2
+mid = [17]
+name = "VXE R1 PRO MAX 2.0 NK"
+
+[[models]]
+receiver = "atk-nk-receiver"
+cid = 2
+mid = [14]
+name = "ATK A9 Pro Max 2.0 NK"
+
+[[models]]
+receiver = "atk-nk-receiver"
+cid = 1
+mid = [3]
+name = "ATK Ghost Ultimate"
+
+[[models]]
+receiver = "atk-nk-receiver"
+cid = 8
+mid = [1]
+name = "ATK ZERO +"

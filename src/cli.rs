@@ -16,8 +16,27 @@ pub(crate) fn handle(args: &[String]) -> bool {
     if args.iter().any(|a| a == "--help") {
         app::console();
         println!(
-            "BatterySentry\n  --background   Start on taskbar\n  --once         Read batteries and exit\n  --list         List HID interfaces\n  --quit         Stop running instance\n  --licenses     Show receiver protocol licenses\n  --help         Show help"
+            "BatterySentry\n  --background   Start on taskbar\n  --once         Read batteries and exit\n  --list         List HID interfaces\n  --check-devices [DIR]  Validate packs without opening HID devices\n  --quit         Stop running instance\n  --licenses     Show receiver protocol licenses\n  --help         Show help"
         );
+        return true;
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--check-devices") {
+        app::console();
+        let root = args
+            .get(pos + 1)
+            .map(std::path::PathBuf::from)
+            .map_or_else(crate::catalog::Catalog::directory, Ok)
+            .unwrap_or_else(|e| fail(e));
+        if args.get(pos + 1).is_some() && !root.is_dir() {
+            fail(std::io::Error::other(format!(
+                "Not a directory: {}",
+                root.display()
+            )));
+        }
+        match crate::catalog::Catalog::load(&root) {
+            Ok(catalog) => println!("{}: {}", root.display(), catalog.summary()),
+            Err(e) => fail(e),
+        }
         return true;
     }
     if args.iter().any(|a| a == "--list") {

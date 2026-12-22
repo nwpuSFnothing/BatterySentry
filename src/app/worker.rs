@@ -30,7 +30,7 @@ impl Worker {
         let join = thread::Builder::new()
             .name("battery-reader".into())
             .spawn(move || {
-                let mut scanner = crate::scan::Scanner::default();
+                let mut scanner = crate::scan::Scanner::new();
                 scanner.set_notify(move || {
                     let _ = wake.send(Work::Reports);
                 });

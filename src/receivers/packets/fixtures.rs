@@ -1,7 +1,7 @@
 //! Synthetic wire examples, not hardware captures. No physical identifiers.
 use super::*;
 
-fn fixture(kind: Kind) -> (Interface, Adapter) {
+fn fixture(kind: Kind) -> (Interface, Adapter<'static>) {
     (
         Interface {
             path: String::new(),

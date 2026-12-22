@@ -1,0 +1,218 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1B65
+name = "ROG Harpe Ace Mini"
+family = 0
+interface = 2
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1C0E
+name = "ROG Keris II Origin"
+family = 0
+interface = 2
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1D4E
+name = "ROG Keris II Origin KJP"
+family = 0
+interface = 2
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1A94
+name = "ROG Harpe Ace Aim Lab Edition"
+family = 0
+interface = 2
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1AD7
+name = "ROG Strix Impact III Wireless"
+family = 0
+interface = 2
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1A72
+name = "ROG Gladius III Aimpoint"
+family = 0
+interface = 2
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1A68
+name = "ROG Keris Wireless Aimpoint"
+family = 0
+interface = 2
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1A6A
+name = "ROG Keris Wireless Aimpoint"
+family = 0
+interface = 2
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1B1A
+name = "ROG Keris II Ace"
+family = 0
+interface = 2
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1B18
+name = "ROG Keris II Ace"
+family = 0
+interface = 2
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1B68
+name = "ROG Harpe Ace Extreme"
+family = 0
+interface = 2
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1B69
+name = "ROG Harpe Ace Extreme"
+family = 0
+interface = 2
+report = 0
+steps = false
+level_at = 5
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1A85
+name = "ROG Azoth"
+family = 1
+interface = 2
+report = 0
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1B42
+name = "ROG Azoth Extreme"
+family = 1
+interface = 2
+report = 0
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1CF1
+name = "ROG Azoth Extreme SE"
+family = 1
+interface = 2
+report = 0
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1AB0
+name = "ROG Strix Scope II 96 Wireless"
+family = 1
+interface = 2
+report = 0
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1B7A
+name = "ROG Strix Scope II 96 RX Wireless"
+family = 1
+interface = 2
+report = 0
+steps = false
+level_at = 6
+collection = -1
+vid = 0x0B05
+
+[[adapters]]
+protocol = "omni"
+pid = 0x1B06
+name = "ROG Falchion RX Low Profile"
+family = 1
+interface = 2
+report = 0
+steps = false
+level_at = 11
+collection = -1
+vid = 0x0B05

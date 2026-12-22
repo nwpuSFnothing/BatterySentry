@@ -1,0 +1,12 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[models]]
+receiver = "aula-fa09"
+psd = [3, 0, 0, 0, 1, 0x0b]
+name = "AULA F87 Pro"
+
+[[models]]
+receiver = "aula-fa09"
+psd = [3, 0, 0, 0, 1, 0x58]
+name = "AULA F99 Pro"

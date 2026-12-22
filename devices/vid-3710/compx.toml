@@ -1,0 +1,14 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3710
+pid = 0x5406
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3710
+pid = 0x3414
+name = "Wireless Device"

@@ -1,0 +1,26 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x260D
+pid = 0x1175
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x260D
+pid = 0x1193
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x260D
+pid = 0x1154
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x260D
+pid = 0x1196
+name = "Wireless Device"

@@ -1,9 +1,5 @@
 //! Packet encoding/decoding from the wire-format notes in protocols/README.md.
-use super::{
-    Adapter, Kind, Sample, exchange,
-    models::{self, Table},
-    path_number, reading,
-};
+use super::{Adapter, Kind, Sample, exchange, path_number, reading};
 use crate::{
     hid::{Interface, Transport},
     model::Reading,
@@ -264,7 +260,10 @@ pub(super) fn special(i: &Interface) -> bool {
             && i.page == 1
             && i.usage == 5)
 }
-pub(super) fn query_special(infos: &[Interface]) -> Option<Vec<Reading>> {
+pub(super) fn query_special(
+    infos: &[Interface],
+    catalog: &crate::catalog::Catalog,
+) -> Option<Vec<Reading>> {
     let first = infos.iter().find(|i| special(i))?;
     if first.vid == 0x054c {
         let t = Transport::open_collection(first).ok()?;
@@ -328,7 +327,7 @@ pub(super) fn query_special(infos: &[Interface]) -> Option<Vec<Reading>> {
             if !(1..16).contains(&report) {
                 continue;
             }
-            let Some(model) = models::find(Table::Omni, 0x0b05, pid) else {
+            let Some(model) = catalog.omni(pid) else {
                 continue;
             };
             let Some(i) = infos.iter().find(|i| {
@@ -372,7 +371,7 @@ pub(super) fn query_special(infos: &[Interface]) -> Option<Vec<Reading>> {
                     })
                 },
             ) {
-                output.push(reading(i, &format!("omni:{report}"), model.text("name"), s));
+                output.push(reading(i, &format!("omni:{report}"), &model.name, s));
             }
         }
         return Some(output);

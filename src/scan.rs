@@ -1,5 +1,6 @@
 use crate::{
-    drivers::{CachedIdentity, registry, scan_interface},
+    catalog::Catalog,
+    drivers::{CachedIdentity, scan_interface},
     hid::{self, Interface},
     model::{DeviceId, Reading},
 };
@@ -13,6 +14,7 @@ mod store;
 /// The worker owns descriptor/identity caches; query threads only publish messages.
 #[derive(Debug, Default)]
 pub struct Scanner {
+    catalog: Catalog,
     identities: HashMap<String, CachedIdentity>,
     interfaces: Option<(Vec<Interface>, Instant)>,
     reports: crate::receivers::Reports,
@@ -22,13 +24,20 @@ pub struct Scanner {
     standard_interfaces: Option<Vec<Interface>>,
 }
 impl Scanner {
+    pub fn new() -> Self {
+        Self {
+            catalog: Catalog::startup(),
+            ..Self::default()
+        }
+    }
     fn discover(&mut self, now: Instant) -> io::Result<Vec<Interface>> {
         let interfaces = match &self.interfaces {
             Some((infos, at)) if now.saturating_duration_since(*at) < Duration::from_secs(60) => {
                 infos.clone()
             }
             _ => {
-                let mut infos = hid::enumerate_matching(crate::receivers::candidate)?;
+                let mut infos =
+                    hid::enumerate_matching(|vid, pid| self.catalog.candidate(vid, pid))?;
                 infos.sort_by(|a, b| a.path.cmp(&b.path));
                 infos.dedup_by(|a, b| a.path == b.path);
                 self.standard_interfaces = None;
@@ -50,19 +59,19 @@ impl Scanner {
             Identity(String, Option<CachedIdentity>),
             Descriptors(Vec<Interface>),
         }
-        let drivers = registry();
+        let catalog = &self.catalog;
         let identities = &self.identities;
         let mut next_identities = Vec::new();
         let standard_interfaces = self.standard_interfaces.clone();
         let mut next_standard = None;
         thread::scope(|scope| -> io::Result<()> {
             let (tx, rx) = std::sync::mpsc::channel();
-            let plan = planner::plan(interfaces, &drivers);
+            let plan = planner::plan(interfaces, catalog);
             for (iface, driver) in plan.direct {
                 let sender = tx.clone();
                 let cached = identities.get(&iface.path);
                 thread::Builder::new()
-                    .name(format!("query-{}", driver.brand()))
+                    .name(format!("query-{}", driver.brand))
                     .spawn_scoped(scope, move || {
                         let mut observed = None;
                         let (reading, identity) = scan_interface(driver, iface, cached, now, |r| {
@@ -83,7 +92,7 @@ impl Scanner {
                 thread::Builder::new()
                     .name("receiver-query".into())
                     .spawn_scoped(scope, move || {
-                        crate::receivers::query(&infos, &|readings| {
+                        crate::receivers::query(&infos, catalog, &|readings| {
                             for r in readings {
                                 let _ = sender.send(Message::Value(r, Instant::now()));
                             }
@@ -94,14 +103,15 @@ impl Scanner {
             thread::Builder::new()
                 .name("standard-hid-battery".into())
                 .spawn_scoped(scope, move || {
-                    let interfaces = match standard_interfaces.map_or_else(discover_standard, Ok) {
-                        Ok(interfaces) => interfaces,
-                        Err(error) => {
-                            // Do not cache a failed discovery as an empty descriptor list.
-                            eprintln!("Standard HID discovery failed: {error}");
-                            return;
-                        }
-                    };
+                    let interfaces =
+                        match standard_interfaces.map_or_else(|| discover_standard(catalog), Ok) {
+                            Ok(interfaces) => interfaces,
+                            Err(error) => {
+                                // Do not cache a failed discovery as an empty descriptor list.
+                                eprintln!("Standard HID discovery failed: {error}");
+                                return;
+                            }
+                        };
                     for i in &interfaces {
                         let reading = crate::receivers::standard_reading(i);
                         let _ = generic.send(Message::Value(reading, Instant::now()));
@@ -180,9 +190,8 @@ impl Scanner {
     }
 }
 
-fn discover_standard() -> io::Result<Vec<Interface>> {
-    let mut interfaces =
-        hid::enumerate_matching(|vid, pid| !crate::receivers::candidate(vid, pid))?;
+fn discover_standard(catalog: &Catalog) -> io::Result<Vec<Interface>> {
+    let mut interfaces = hid::enumerate_matching(|vid, pid| !catalog.candidate(vid, pid))?;
     interfaces
         .retain(|i| !i.battery_features.is_empty() && !i.path.to_ascii_lowercase().contains("bth"));
     Ok(interfaces)
@@ -195,7 +204,7 @@ fn sorted_readings(values: HashMap<DeviceId, Reading>) -> Vec<Reading> {
 }
 
 pub fn scan() -> io::Result<Vec<Reading>> {
-    Scanner::default().scan()
+    Scanner::new().scan()
 }
 
 #[cfg(test)]

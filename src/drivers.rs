@@ -1,8 +1,9 @@
 //! Validated receiver protocols. Names are resolved independently from battery reads.
 use crate::{
+    catalog::{Device, Protocol},
     hid::{Interface, Transport},
     model::{BatteryValue, Detail, Reading},
-    protocol::{self, AtkIdentity},
+    protocol,
 };
 use std::{
     io, thread,
@@ -11,43 +12,30 @@ use std::{
 
 #[derive(Debug, Clone)]
 pub struct DeviceIdentity {
-    model: Option<&'static str>,
+    model: Option<String>,
     code: String,
 }
 impl DeviceIdentity {
     fn display_name(&self, brand: &str) -> String {
         self.model
+            .as_deref()
             .map_or_else(|| format!("{brand} Device"), str::to_owned)
     }
 }
 
-pub trait DeviceDriver: Sync {
-    fn brand(&self) -> &'static str;
-    fn matches(&self, iface: &Interface) -> bool;
-    fn identify(&self, transport: &Transport) -> io::Result<Option<DeviceIdentity>>;
-    fn query(&self, transport: &Transport) -> io::Result<Option<BatteryValue>>;
-}
-struct Atk;
-impl DeviceDriver for Atk {
-    fn brand(&self) -> &'static str {
-        "ATK"
-    }
-    fn matches(&self, i: &Interface) -> bool {
-        i.vid == 0x373b
-            && i.pid == 0x1216
-            && i.page == 0xff05
-            && i.input_len == 64
-            && i.output_len == 64
-    }
+impl Device {
     fn identify(&self, t: &Transport) -> io::Result<Option<DeviceIdentity>> {
+        if self.protocol == Protocol::AulaPsdV1 {
+            return self.identify_aula(t);
+        }
         for command in [0x89, 0x4a] {
             if let Some(id) = t.exchange(
                 &protocol::atk_identity_request(command),
                 |r| protocol::atk_identity_reply(r, command),
-                Duration::from_millis(400),
+                self.timeout(),
             )? {
                 return Ok(Some(DeviceIdentity {
-                    model: atk_model(id),
+                    model: self.atk.get(&(id.company, id.model)).cloned(),
                     code: format!("CID={} MID={}", id.company, id.model),
                 }));
             }
@@ -55,17 +43,30 @@ impl DeviceDriver for Atk {
         Ok(None)
     }
     fn query(&self, t: &Transport) -> io::Result<Option<BatteryValue>> {
-        for _ in 0..3 {
+        for attempt in 0..self.attempts {
+            if attempt > 0 && !self.delay().is_zero() {
+                thread::sleep(self.delay());
+            }
+            if self.protocol == Protocol::AulaPsdV1 {
+                if let Some(v) = t.exchange(
+                    &protocol::aula_request(),
+                    protocol::aula_reply,
+                    self.timeout(),
+                )? {
+                    return Ok(Some(v));
+                }
+                continue;
+            }
             if let Some(v) = t.exchange(
                 &protocol::atk_request(),
                 protocol::atk_reply,
-                Duration::from_millis(400),
+                self.timeout(),
             )? {
                 let charging = t
                     .exchange(
                         &protocol::atk_charging_request(),
                         protocol::atk_charging_reply,
-                        Duration::from_millis(400),
+                        self.timeout(),
                     )
                     .ok()
                     .flatten();
@@ -77,51 +78,14 @@ impl DeviceDriver for Atk {
         }
         Ok(None)
     }
-}
-
-// Read-only identity mapping documented by atkctl's Catalog.mouseIDs.
-// Unknown IDs intentionally keep the generic brand name. No PID-only model guesses.
-fn atk_model(id: AtkIdentity) -> Option<&'static str> {
-    match (id.company, id.model) {
-        (2, 4 | 13) => Some("ATK A9 Plus NK"),
-        (2, 25) => Some("ATK U2 Plus NK"),
-        (2, 5 | 21) => Some("VXE V3 NK"),
-        (2, 6 | 30) => Some("VXE V3 PRO NK"),
-        (2, 7) => Some("VXE V3 Plus"),
-        (2, 15) => Some("VXE V3 PRO Max"),
-        (2, 8) => Some("VXE R1 NK"),
-        (2, 9 | 31) => Some("VXE R1 S NK"),
-        (2, 17) => Some("VXE R1 PRO MAX 2.0 NK"),
-        (2, 14) => Some("ATK A9 Pro Max 2.0 NK"),
-        (1, 3) => Some("ATK Ghost Ultimate"),
-        (8, 1) => Some("ATK ZERO +"),
-        _ => None,
-    }
-}
-
-struct Aula;
-impl DeviceDriver for Aula {
-    fn brand(&self) -> &'static str {
-        "AULA"
-    }
-    fn matches(&self, i: &Interface) -> bool {
-        i.vid == 0x3554
-            && i.pid == 0xfa09
-            && i.page == 0xff02
-            && i.usage == 2
-            && i.input_len == 20
-            && i.output_len == 20
-    }
-    fn identify(&self, t: &Transport) -> io::Result<Option<DeviceIdentity>> {
+    fn identify_aula(&self, t: &Transport) -> io::Result<Option<DeviceIdentity>> {
         Ok(t.exchange(
             &protocol::aula_identity_request(),
             protocol::aula_identity_reply,
-            Duration::from_secs(1),
+            self.timeout(),
         )?
         .map(|psd| DeviceIdentity {
-            // Full wireless PSD captured locally; 0x0B uses the wired model table
-            // by the user's preference. Keep the prefix and receiver match strict.
-            model: aula_model(psd),
+            model: self.aula.get(&psd).cloned(),
             code: format!(
                 "PSD={}",
                 psd.iter()
@@ -130,32 +94,6 @@ impl DeviceDriver for Aula {
                     .join(":")
             ),
         }))
-    }
-    fn query(&self, t: &Transport) -> io::Result<Option<BatteryValue>> {
-        for attempt in 0..3 {
-            if attempt > 0 {
-                thread::sleep(Duration::from_millis(200));
-            }
-            if let Some(v) = t.exchange(
-                &protocol::aula_request(),
-                protocol::aula_reply,
-                Duration::from_secs(1),
-            )? {
-                return Ok(Some(v));
-            }
-        }
-        Ok(None)
-    }
-}
-pub fn registry() -> Vec<Box<dyn DeviceDriver>> {
-    vec![Box::new(Atk), Box::new(Aula)]
-}
-
-fn aula_model(psd: [u8; 6]) -> Option<&'static str> {
-    match psd {
-        [3, 0, 0, 0, 1, 0x0b] => Some("AULA F87 Pro"),
-        [3, 0, 0, 0, 1, 0x58] => Some("AULA F99 Pro"),
-        _ => None,
     }
 }
 
@@ -166,7 +104,7 @@ pub(crate) struct CachedIdentity {
 }
 
 pub(crate) fn scan_interface(
-    driver: &dyn DeviceDriver,
+    driver: &Device,
     iface: &Interface,
     cached: Option<&CachedIdentity>,
     now: Instant,
@@ -177,8 +115,8 @@ pub(crate) fn scan_interface(
         device_key: iface.path.clone().into(),
         last_known: None,
         name: cached.and_then(|c| c.identity.as_ref()).map_or_else(
-            || format!("{} Device", driver.brand()),
-            |id| id.display_name(driver.brand()),
+            || format!("{} Device", driver.brand),
+            |id| id.display_name(&driver.brand),
         ),
         identity: format!("{:04X}:{:04X}", iface.vid, iface.pid),
         value: None,
@@ -223,7 +161,7 @@ pub(crate) fn scan_interface(
         Err(e) => reading.detail = Detail::Io(e.to_string()),
     }
     if let Some(id) = identity_cache.as_ref().and_then(|c| c.identity.as_ref()) {
-        reading.name = id.display_name(driver.brand());
+        reading.name = id.display_name(&driver.brand);
         reading.identity.push_str(&format!(" · {}", id.code));
     }
     (reading, identity_cache)
@@ -234,33 +172,10 @@ mod tests {
     use super::*;
     #[test]
     fn unknown_identity_is_generic() {
-        assert_eq!(
-            atk_model(AtkIdentity {
-                company: 2,
-                model: 4
-            }),
-            Some("ATK A9 Plus NK")
-        );
-        assert_eq!(aula_model([3, 0, 0, 0, 1, 0x0b]), Some("AULA F87 Pro"));
-        assert_eq!(aula_model([3, 0, 0, 0, 2, 0x0b]), None);
         let unknown = DeviceIdentity {
             model: None,
             code: "unmapped".into(),
         };
         assert_eq!(unknown.display_name("AULA"), "AULA Device");
-        assert_eq!(
-            atk_model(AtkIdentity {
-                company: 2,
-                model: 13
-            }),
-            Some("ATK A9 Plus NK")
-        );
-        assert_eq!(
-            atk_model(AtkIdentity {
-                company: 2,
-                model: 0xffff
-            }),
-            None
-        );
     }
 }

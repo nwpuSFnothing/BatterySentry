@@ -1,0 +1,98 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xF508
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xF507
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xF58A
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xF58C
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xF58E
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xF58F
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xFB56
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xFB57
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xF503
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xF502
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xFB3E
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xFB3D
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xF524
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xF526
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xF5F7
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x3554
+pid = 0xF5F6
+name = "Wireless Device"

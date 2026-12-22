@@ -1,0 +1,16 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[devices]]
+id = "aula-fa09"
+brand = "AULA"
+protocol = "aula_psd_v1"
+vid = 0x3554
+pid = 0xFA09
+usage_page = 0xFF02
+usage = 2
+input_len = 20
+output_len = 20
+timeout_ms = 1000
+attempts = 3
+retry_delay_ms = 200

@@ -1,0 +1,50 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "f83"
+vid = 0x373E
+pid = 0x001E
+name = "LAMZU Maya X"
+cable = false
+old = false
+strict = false
+clamp = false
+interface = 2
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x373E
+pid = 0x001C
+name = "LAMZU Maya X"
+cable = true
+old = false
+strict = false
+clamp = false
+interface = 2
+receiver = 0x001E
+
+[[adapters]]
+protocol = "f83"
+vid = 0x37B0
+pid = 0x0010
+name = "LAMZU Inca"
+cable = false
+old = false
+strict = false
+clamp = false
+interface = 2
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x37B0
+pid = 0x0009
+name = "LAMZU Inca"
+cable = true
+old = false
+strict = false
+clamp = false
+interface = 2
+receiver = 0x0010

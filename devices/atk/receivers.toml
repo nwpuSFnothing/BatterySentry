@@ -1,0 +1,15 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[devices]]
+id = "atk-nk-receiver"
+brand = "ATK"
+protocol = "atk_nk_v1"
+vid = 0x373B
+pid = 0x1216
+usage_page = 0xFF05
+input_len = 64
+output_len = 64
+timeout_ms = 400
+attempts = 3
+retry_delay_ms = 0

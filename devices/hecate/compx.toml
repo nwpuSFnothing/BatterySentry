@@ -1,0 +1,26 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x35BB
+pid = 0xD3FB
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x35BB
+pid = 0xD3FD
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x35BB
+pid = 0xD3FA
+name = "Wireless Device"
+
+[[adapters]]
+protocol = "compx"
+vid = 0x35BB
+pid = 0xD3FC
+name = "Wireless Device"

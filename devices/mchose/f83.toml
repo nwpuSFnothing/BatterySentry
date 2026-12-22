@@ -1,0 +1,38 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "f83"
+vid = 0x2023
+pid = 0xF013
+name = "MCHOSE A5 Pro Max"
+cable = false
+old = false
+strict = false
+clamp = true
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x2023
+pid = 0xF015
+name = "MCHOSE A5 Pro Max"
+cable = false
+old = false
+strict = false
+clamp = true
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x2023
+pid = 0xF019
+name = "MCHOSE A5 Pro Max"
+cable = true
+old = false
+strict = false
+clamp = true
+interface = -1
+receiver = -1

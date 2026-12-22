@@ -1,21 +1,22 @@
-use crate::{drivers::DeviceDriver, hid::Interface, receivers};
+use crate::{
+    catalog::{Catalog, Device},
+    hid::Interface,
+    receivers,
+};
 use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Plan<'a> {
-    pub direct: Vec<(&'a Interface, &'a dyn DeviceDriver)>,
+    pub direct: Vec<(&'a Interface, &'a Device)>,
     pub groups: HashMap<String, Vec<Interface>>,
 }
 
-pub(super) fn plan<'a>(
-    interfaces: &'a [Interface],
-    drivers: &'a [Box<dyn DeviceDriver>],
-) -> Plan<'a> {
+pub(super) fn plan<'a>(interfaces: &'a [Interface], catalog: &'a Catalog) -> Plan<'a> {
     let mut plan = Plan::default();
     for iface in interfaces {
-        if let Some(driver) = drivers.iter().find(|d| d.matches(iface)) {
-            plan.direct.push((iface, driver.as_ref()));
-        } else if receivers::supported(iface) {
+        if let Some(driver) = catalog.device(iface) {
+            plan.direct.push((iface, driver));
+        } else if receivers::supported(iface, catalog) {
             plan.groups
                 .entry(receivers::key(iface))
                 .or_default()
@@ -48,10 +49,10 @@ mod tests {
             ..atk.clone()
         };
         let interfaces = [logi('a', 1), logi('a', 2), logi('b', 1), atk];
-        let drivers = crate::drivers::registry();
+        let drivers = Catalog::load(std::path::Path::new("devices")).unwrap();
         let jobs = plan(&interfaces, &drivers);
         assert_eq!(jobs.direct.len(), 1);
-        assert_eq!(jobs.direct[0].1.brand(), "ATK");
+        assert_eq!(jobs.direct[0].1.brand, "ATK");
         assert_eq!(jobs.groups.len(), 2);
         assert_eq!(jobs.groups["hid#vid_046d#a"].len(), 2);
     }

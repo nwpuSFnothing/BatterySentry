@@ -1,14 +1,13 @@
 //! Receiver adapters: protocol facts, packet codecs, and bounded Windows I/O.
 mod events;
 mod hidpp;
-mod models;
 mod packets;
 
+use crate::catalog::{Catalog, Model, Table};
 use crate::{
     hid::{Interface, Transport},
     model::{BatteryValue, Detail, Reading},
 };
-use models::{Model, Table};
 use std::{
     io,
     time::{Duration, Instant},
@@ -60,10 +59,10 @@ enum Kind {
     Rapoo,
 }
 #[derive(Clone, Copy, Debug)]
-struct Adapter {
+struct Adapter<'a> {
     kind: Kind,
-    model: Option<&'static Model>,
-    name: &'static str,
+    model: Option<&'a Model>,
+    name: &'a str,
 }
 pub fn path_number(path: &str, marker: &str) -> Option<u8> {
     let path = path.to_ascii_lowercase();
@@ -98,88 +97,76 @@ fn routed(info: &Interface, model: &Model) -> bool {
             expected < 0 || path_number(&info.path, marker).map(i32::from).unwrap_or(0) == expected
         })
 }
-fn adapter(i: &Interface) -> Option<Adapter> {
+fn adapter<'a>(i: &Interface, catalog: &'a Catalog) -> Option<Adapter<'a>> {
     use Kind::*;
-    for (table, vendor, kind) in [
-        (Table::Razer, 0x1532, Razer),
-        (Table::Asus, 0x0b05, Asus),
-        (Table::Steel, 0x1038, Steel),
-        (Table::F83, i.vid, F83),
-    ] {
-        if i.vid != vendor {
-            continue;
-        }
-        if let Some(model) = models::find(table, i.vid, i.pid) {
-            let accepted = routed(i, model)
-                && match kind {
-                    Razer => i.feature_len >= 90,
-                    Asus => i.output_len >= 64 && (model.number("family") != 2 || i.page == 0xff00),
-                    Steel => i.page >= 0xff00 && i.output_len > 0,
-                    F83 => i.feature_len >= 65 && (i.vid == 0x33e4 || i.page == 0xffff),
-                    _ => false,
-                };
-            return accepted.then_some(Adapter {
-                kind,
-                model: Some(model),
-                name: model.text("name"),
-            });
-        }
+    if let Some(model) = catalog.profile(i.vid, i.pid) {
+        let kind = match model.table {
+            Table::Razer => Razer,
+            Table::Asus => Asus,
+            Table::Steel => Steel,
+            Table::F83 => F83,
+            Table::Compx => Compx,
+            Table::Omni => return None,
+        };
+        let accepted = routed(i, model)
+            && match kind {
+                Compx => (i.page, i.usage, i.input_len, i.output_len) == (0xff02, 2, 17, 17),
+                Razer => i.feature_len >= 90,
+                Asus => i.output_len >= 64 && (model.number("family") != 2 || i.page == 0xff00),
+                Steel => i.page >= 0xff00 && i.output_len > 0,
+                F83 => i.feature_len >= 65 && (i.vid == 0x33e4 || i.page == 0xffff),
+                _ => false,
+            };
+        return accepted.then_some(Adapter {
+            kind,
+            model: Some(model),
+            name: &model.name,
+        });
     }
-    let (kind, name) = if models::compx(i.vid, i.pid) {
-        if (i.page, i.usage, i.input_len, i.output_len) != (0xff02, 2, 17, 17) {
-            return None;
+    let (kind, name) = match (i.vid, i.pid, i.page) {
+        (0x373b, 0x1216, 0xff05) => return None,
+        (0x373b, _, 0xff05) if i.input_len >= 10 && i.output_len >= 64 => {
+            (BitMouse, "ATK / VXE Device")
         }
-        (Compx, "Wireless Device")
-    } else {
-        match (i.vid, i.pid, i.page) {
-            (0x373b, 0x1216, 0xff05) => return None,
-            (0x373b, _, 0xff05) if i.input_len >= 10 && i.output_len >= 64 => {
-                (BitMouse, "ATK / VXE Device")
-            }
-            (0x373b, 0x1119 | 0x111a, 0xff04) => (Compx, "ATK / VXE Device"),
-            (0x373b, 0x1012, 0xff1c) => (Keyboard, "ATK Z87 Pro"),
-            (0x320f, 0x5088, 0xff1c) => (Keyboard, "VGN Device"),
-            (0x046a, 0x01e4 | 0x01e2, 0xff1c) => (Keyboard, "CHERRY PIXIU75"),
-            (0x35bb, 0xd00b, 0xff1c) => (Keyboard, "HECATE G5M Pro"),
-            (0x3367, _, 0xff01) if i.feature_len >= 17 => (Endgame, "Endgame Gear Device"),
-            (0x3057, _, 0xff05) if i.feature_len >= 6 => (Vaxee, "VAXEE Device"),
-            (0x248a, 0x5c2e | 0x5d2e | 0x5e2e, _) | (0x249a, 0x5c2f, _)
-                if i.input_len >= 32
-                    && i.output_len >= 32
-                    && path_number(&i.path, "&mi_") == Some(2) =>
-            {
-                (Ajazz, "AJAZZ Device")
-            }
-            (0x248a, 0x5b2e | 0x5b2f, _) | (0x249a, _, 0xff00..=0xffff) if i.feature_len >= 33 => {
-                (Inphic, "Inphic Device")
-            }
-            (0x3837, 0x4245, 0xff01) | (0xa8a5, 0x2255, 0xff01)
-                if i.usage == 0x10 && i.output_len >= 65 =>
-            {
-                (Gmouse, "MCHOSE Device")
-            }
-            (0x3837, pid, 0xff01 | 0xff0b)
-                if !matches!(pid, 0x1012 | 0x6045)
-                    && (i.product.to_ascii_lowercase().contains("mouse")
-                        || i.product.contains("鼠标")) =>
-            {
-                (Mchose, "MCHOSE Device")
-            }
-            (0x1915, 0xae1c | 0xae11, 0xffa0) if i.feature_len >= 32 => {
-                (Nordic, "Ninjutso Sora V2")
-            }
-            (0x5253, 0x1020 | 0x0031, 0xff01) if i.feature_len >= 21 => (Realtek, "MCHOSE Device"),
-            (0x3151, 0x402d, 0xffff)
-                if i.feature_len == 65
-                    && i.usage == 2
-                    && path_number(&i.path, "&mi_") == Some(2) =>
-            {
-                (Lingbao, "LINGBAO M5PRO Max")
-            }
-            (0x1e71, 0x2101 | 0x2129, 0xffca) if i.usage == 1 => (Nzxt, "NZXT Lift Elite"),
-            (0x24ae, 0x1231 | 0x4431, 0xff00..=0xffff) => (Rapoo, "Rapoo VT3 PRO"),
-            _ => return None,
+        (0x373b, 0x1119 | 0x111a, 0xff04) => (Compx, "ATK / VXE Device"),
+        (0x373b, 0x1012, 0xff1c) => (Keyboard, "ATK Z87 Pro"),
+        (0x320f, 0x5088, 0xff1c) => (Keyboard, "VGN Device"),
+        (0x046a, 0x01e4 | 0x01e2, 0xff1c) => (Keyboard, "CHERRY PIXIU75"),
+        (0x35bb, 0xd00b, 0xff1c) => (Keyboard, "HECATE G5M Pro"),
+        (0x3367, _, 0xff01) if i.feature_len >= 17 => (Endgame, "Endgame Gear Device"),
+        (0x3057, _, 0xff05) if i.feature_len >= 6 => (Vaxee, "VAXEE Device"),
+        (0x248a, 0x5c2e | 0x5d2e | 0x5e2e, _) | (0x249a, 0x5c2f, _)
+            if i.input_len >= 32
+                && i.output_len >= 32
+                && path_number(&i.path, "&mi_") == Some(2) =>
+        {
+            (Ajazz, "AJAZZ Device")
         }
+        (0x248a, 0x5b2e | 0x5b2f, _) | (0x249a, _, 0xff00..=0xffff) if i.feature_len >= 33 => {
+            (Inphic, "Inphic Device")
+        }
+        (0x3837, 0x4245, 0xff01) | (0xa8a5, 0x2255, 0xff01)
+            if i.usage == 0x10 && i.output_len >= 65 =>
+        {
+            (Gmouse, "MCHOSE Device")
+        }
+        (0x3837, pid, 0xff01 | 0xff0b)
+            if !matches!(pid, 0x1012 | 0x6045)
+                && (i.product.to_ascii_lowercase().contains("mouse")
+                    || i.product.contains("鼠标")) =>
+        {
+            (Mchose, "MCHOSE Device")
+        }
+        (0x1915, 0xae1c | 0xae11, 0xffa0) if i.feature_len >= 32 => (Nordic, "Ninjutso Sora V2"),
+        (0x5253, 0x1020 | 0x0031, 0xff01) if i.feature_len >= 21 => (Realtek, "MCHOSE Device"),
+        (0x3151, 0x402d, 0xffff)
+            if i.feature_len == 65 && i.usage == 2 && path_number(&i.path, "&mi_") == Some(2) =>
+        {
+            (Lingbao, "LINGBAO M5PRO Max")
+        }
+        (0x1e71, 0x2101 | 0x2129, 0xffca) if i.usage == 1 => (Nzxt, "NZXT Lift Elite"),
+        (0x24ae, 0x1231 | 0x4431, 0xff00..=0xffff) => (Rapoo, "Rapoo VT3 PRO"),
+        _ => return None,
     };
     Some(Adapter {
         kind,
@@ -223,13 +210,11 @@ pub fn candidate(vid: u16, _pid: u16) -> bool {
             | 0x3710
             | 0x3770
             | 0x260d
-    ) || models::all()
-        .iter()
-        .any(|m| m.table == Table::F83 && m.number("vid") == i32::from(vid))
+    )
 }
-pub fn supported(i: &Interface) -> bool {
+pub fn supported(i: &Interface, catalog: &Catalog) -> bool {
     !i.path.to_ascii_lowercase().contains("bth")
-        && (adapter(i).is_some()
+        && (adapter(i, catalog).is_some()
             || !i.battery_features.is_empty()
             || events::matches(i)
             || packets::headset(i).is_some()
@@ -291,12 +276,12 @@ fn exchange<T>(
     }
     Ok(None)
 }
-pub fn query(infos: &[Interface], publish: &impl Fn(Vec<Reading>)) {
+pub fn query(infos: &[Interface], catalog: &Catalog, publish: &impl Fn(Vec<Reading>)) {
     if infos.first().is_some_and(|i| i.vid == 0x046d) {
         hidpp::query(infos, publish);
         return;
     }
-    if let Some(values) = packets::query_special(infos) {
+    if let Some(values) = packets::query_special(infos, catalog) {
         publish(values);
         return;
     }
@@ -305,7 +290,7 @@ pub fn query(infos: &[Interface], publish: &impl Fn(Vec<Reading>)) {
             publish(vec![value]);
             return;
         }
-        let Some(adapter) = adapter(info) else {
+        let Some(adapter) = adapter(info, catalog) else {
             continue;
         };
         if let Ok(Some(sample)) = packets::query(info, adapter) {

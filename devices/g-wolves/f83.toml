@@ -1,0 +1,722 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x3854
+name = "G-Wolves"
+cable = false
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5418
+name = "G-Wolves HTS Plus"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3854
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5419
+name = "G-Wolves HTS Plus"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3854
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5219
+name = "G-Wolves HTS Plus Pro"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3854
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x4718
+name = "G-Wolves Lycan"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3854
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x4719
+name = "G-Wolves Lycan"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3854
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5618
+name = "G-Wolves HTXU"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3854
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5619
+name = "G-Wolves HTXU"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3854
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x3619
+name = "G-Wolves Fenrir Pro"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3854
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x3519
+name = "G-Wolves Fenrir Asym"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3854
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x2719
+name = "G-Wolves HTX Mini"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3854
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x4219
+name = "G-Wolves WARG"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3854
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x3817
+name = "G-Wolves HTM Plus"
+cable = false
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x3808
+name = "G-Wolves HTM Plus"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3817
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x6817
+name = "G-Wolves HSK Pro 2.0"
+cable = false
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x6808
+name = "G-Wolves HSK Pro 2.0"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x6817
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5617
+name = "G-Wolves HTXU"
+cable = false
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5608
+name = "G-Wolves HTXU"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x5617
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x3617
+name = "G-Wolves Fenrir Pro"
+cable = false
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x3608
+name = "G-Wolves Fenrir Pro"
+cable = true
+old = false
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3617
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x3917
+name = "G-Wolves VUK"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x3908
+name = "G-Wolves VUK"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3917
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x7913
+name = "G-Wolves HT-S2"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x7904
+name = "G-Wolves HT-S2"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x7913
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x3717
+name = "G-Wolves Fenrir Max"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x3708
+name = "G-Wolves Fenrir Max"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3717
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5317
+name = "G-Wolves HTS Ultra"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5308
+name = "G-Wolves HTS Ultra"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x5317
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x7713
+name = "G-Wolves HTR"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x7704
+name = "G-Wolves HTR"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x7713
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x3517
+name = "G-Wolves Fenrir"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x3508
+name = "G-Wolves Fenrir"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x3517
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x7917
+name = "G-Wolves HT-S2 Pro"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x7908
+name = "G-Wolves HT-S2 Pro"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x7917
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5817
+name = "G-Wolves HSK Pro"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5808
+name = "G-Wolves HSK Pro"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x5817
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5807
+name = "G-Wolves HSK Pro"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x2717
+name = "G-Wolves HTX Mini"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x2708
+name = "G-Wolves HTX Mini"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x2717
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5417
+name = "G-Wolves HTS Plus"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5408
+name = "G-Wolves HTS Plus"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x5417
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5407
+name = "G-Wolves HTS Plus"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5717
+name = "G-Wolves HTX"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5708
+name = "G-Wolves HTX"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x5717
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5707
+name = "G-Wolves HTX"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5917
+name = "G-Wolves HSK Plus"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5908
+name = "G-Wolves HSK Plus"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x5917
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5907
+name = "G-Wolves HSK Plus"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x7203
+name = "G-Wolves HSK Lite"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x7204
+name = "G-Wolves HSK Lite"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x7203
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x7717
+name = "G-Wolves HTR Pro"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x7708
+name = "G-Wolves HTR Pro"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x7717
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5803
+name = "G-Wolves HSK Pro ACE"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5804
+name = "G-Wolves HSK Pro ACE"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x5803
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5403
+name = "G-Wolves HTS Plus ACE"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5404
+name = "G-Wolves HTS Plus ACE"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x5403
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5703
+name = "G-Wolves HTX ACE"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5704
+name = "G-Wolves HTX ACE"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x5703
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5903
+name = "G-Wolves HSK Plus ACE"
+cable = false
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x33e4
+pid = 0x5904
+name = "G-Wolves HSK Plus ACE"
+cable = true
+old = true
+strict = true
+clamp = false
+interface = -1
+receiver = 0x5903

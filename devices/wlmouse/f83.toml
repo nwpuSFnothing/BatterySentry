@@ -1,0 +1,38 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "f83"
+vid = 0x36a7
+pid = 0xA880
+name = "WLmouse Beast X Max"
+cable = false
+old = false
+strict = false
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x36a7
+pid = 0xA887
+name = "WLmouse Beast X"
+cable = false
+old = false
+strict = false
+clamp = false
+interface = -1
+receiver = -1
+
+[[adapters]]
+protocol = "f83"
+vid = 0x36a7
+pid = 0xA868
+name = "WLmouse Beast X Mini Pro"
+cable = false
+old = false
+strict = false
+clamp = false
+interface = -1
+receiver = -1

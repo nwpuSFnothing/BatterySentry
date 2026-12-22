@@ -1,0 +1,178 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1838
+name = "SteelSeries Aerox 3 Wireless"
+interface = 3
+command = 0xd2
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x183A
+name = "SteelSeries Aerox 3 Wireless"
+interface = 3
+command = 0x92
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1878
+name = "SteelSeries Aerox 3 Wireless"
+interface = 3
+command = 0xd2
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x187A
+name = "SteelSeries Aerox 3 Wireless"
+interface = 3
+command = 0x92
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1852
+name = "SteelSeries Aerox 5 Wireless"
+interface = 3
+command = 0xd2
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1854
+name = "SteelSeries Aerox 5 Wireless"
+interface = 3
+command = 0x92
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x185C
+name = "SteelSeries Aerox 5 Wireless"
+interface = 3
+command = 0xd2
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x185E
+name = "SteelSeries Aerox 5 Wireless"
+interface = 3
+command = 0x92
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1860
+name = "SteelSeries Aerox 5 Wireless"
+interface = 3
+command = 0xd2
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1862
+name = "SteelSeries Aerox 5 Wireless"
+interface = 3
+command = 0x92
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1858
+name = "SteelSeries Aerox 9 Wireless"
+interface = 3
+command = 0xd2
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x185A
+name = "SteelSeries Aerox 9 Wireless"
+interface = 3
+command = 0x92
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1874
+name = "SteelSeries Aerox 9 Wireless"
+interface = 3
+command = 0xd2
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1876
+name = "SteelSeries Aerox 9 Wireless"
+interface = 3
+command = 0x92
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1840
+name = "SteelSeries Prime Wireless"
+interface = 3
+command = 0xd2
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1842
+name = "SteelSeries Prime Wireless"
+interface = 3
+command = 0x92
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1848
+name = "SteelSeries Prime Mini Wireless"
+interface = 3
+command = 0xd2
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x184A
+name = "SteelSeries Prime Mini Wireless"
+interface = 3
+command = 0x92
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1830
+name = "SteelSeries Rival 3 Wireless"
+interface = 3
+command = 0xaa
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1872
+name = "SteelSeries Rival 3 Wireless Gen 2"
+interface = 3
+command = 0xaa
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x1726
+name = "SteelSeries Rival 650 Wireless"
+interface = 0
+command = 0xaa
+vid = 0x1038
+
+[[adapters]]
+protocol = "steel"
+pid = 0x172B
+name = "SteelSeries Rival 650 Wireless"
+interface = 0
+command = 0xaa
+vid = 0x1038
