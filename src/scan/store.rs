@@ -34,10 +34,16 @@ impl DeviceStore {
     }
     pub fn active(&mut self, row: &mut Reading, at: Instant) -> bool {
         let id = &row.device_key;
+        // Multiple collections can publish the same key. Equal timestamps are
+        // allowed because a later identity lookup enriches the original sample.
         if self
-            .passive
+            .history
             .get(id)
-            .is_some_and(|r| r.at > at || row.value.is_none())
+            .is_some_and(|(_, observed)| *observed > at)
+            || self
+                .passive
+                .get(id)
+                .is_some_and(|r| r.at > at || row.value.is_none())
         {
             return false;
         }
@@ -154,6 +160,22 @@ mod ordering {
         assert!(store.accept(&paths, rx.recv().unwrap()).is_none());
         assert_eq!(store.accept(&paths, report(2, now, 81)), Some(sample(81)));
     }
+    #[test]
+    fn reordered_active_results_do_not_replace_a_newer_observation() {
+        let mut store = DeviceStore::default();
+        let old = Instant::now();
+        let new = old + Duration::from_millis(1);
+        assert!(store.active(&mut sample(79), new));
+        assert!(!store.active(&mut sample(80), old));
+        let mut named = sample(79);
+        named.name = "resolved".into();
+        assert!(store.active(&mut named, new));
+        let mut missing = sample(0);
+        missing.value = None;
+        assert!(store.active(&mut missing, new + Duration::from_secs(1)));
+        assert_eq!(missing.value_text(), "~79%");
+    }
+
     #[test]
     fn newer_notification_survives_old_snapshot() {
         let mut store = DeviceStore::default();
