@@ -5,9 +5,8 @@ mod models;
 mod packets;
 
 use crate::{
-    drivers::Reading,
     hid::{Interface, Transport},
-    protocol::BatteryValue,
+    model::{BatteryValue, Reading},
 };
 use models::{Model, Table};
 use std::{

@@ -1,8 +1,8 @@
 //! One demand-created reader for recognized unsolicited battery reports.
 use super::{Sample, path_number, reading};
 use crate::{
-    drivers::Reading,
     hid::{Interface, Transport},
+    model::Reading,
 };
 use std::{
     collections::HashMap,

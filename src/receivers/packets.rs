@@ -5,8 +5,8 @@ use super::{
     path_number, reading,
 };
 use crate::{
-    drivers::Reading,
     hid::{Interface, Transport},
+    model::Reading,
 };
 use std::{
     io, thread,

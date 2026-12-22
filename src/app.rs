@@ -1,7 +1,8 @@
 //! Native message-driven tray and lazily-created borderless panel, in one process.
 use crate::{
     config::{Config, INTERVALS},
-    drivers::{self, Reading},
+    drivers,
+    model::Reading,
     panel::{self, Control, Page, Panel},
     startup, taskbar,
     theme::{Theme, rgb},

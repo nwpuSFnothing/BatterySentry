@@ -4,10 +4,8 @@ pub fn reading_status(reading: &Reading, theme: Theme) -> (&'static str, u32) {
     match reading.value {
         Some(BatteryValue::Percent(n)) if n <= 10 => ("Critical", theme.danger),
         Some(BatteryValue::Percent(n)) if n <= 30 => ("Low battery", theme.warning),
-        Some(BatteryValue::Level(crate::protocol::BatteryLevel::Empty)) => {
-            ("Critical", theme.danger)
-        }
-        Some(BatteryValue::Level(crate::protocol::BatteryLevel::Low)) => {
+        Some(BatteryValue::Level(crate::model::BatteryLevel::Empty)) => ("Critical", theme.danger),
+        Some(BatteryValue::Level(crate::model::BatteryLevel::Low)) => {
             ("Low battery", theme.warning)
         }
         Some(BatteryValue::Level(_)) => ("On battery", theme.success),
@@ -30,8 +28,7 @@ impl View<'_> {
                     || matches!(
                         r.value,
                         Some(BatteryValue::Level(
-                            crate::protocol::BatteryLevel::Empty
-                                | crate::protocol::BatteryLevel::Low
+                            crate::model::BatteryLevel::Empty | crate::model::BatteryLevel::Low
                         ))
                     )
             })

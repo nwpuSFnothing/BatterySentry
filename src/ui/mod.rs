@@ -8,9 +8,8 @@ pub mod widget;
 
 use crate::{
     config::{Config, INTERVALS},
-    drivers::Reading,
+    model::{BatteryValue, Reading},
     panel::{Bounds, Control, Page, Panel},
-    protocol::BatteryValue,
     theme::*,
 };
 use components::blend;

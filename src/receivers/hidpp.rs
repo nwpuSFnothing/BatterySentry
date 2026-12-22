@@ -1,8 +1,8 @@
 //! HID++ root feature discovery and slot routing; see Logitech/cpg-docs.
 use super::{Sample, exchange, reading};
 use crate::{
-    drivers::Reading,
     hid::{Interface, Transport},
+    model::Reading,
 };
 use std::{
     collections::HashMap,

@@ -608,7 +608,10 @@ mod tests {
     use windows::core::Interface;
     #[test]
     fn taskbar_direct2d_draws_into_layered_child() {
-        use crate::{drivers::Reading, protocol::BatteryValue, ui::widget};
+        use crate::{
+            model::{BatteryValue, Reading},
+            ui::widget,
+        };
         use windows_sys::Win32::{
             System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*,
         };

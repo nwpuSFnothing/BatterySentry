@@ -1,40 +1,14 @@
 //! Validated receiver protocols. Names are resolved independently from battery reads.
 use crate::{
     hid::{self, Interface, Transport},
-    protocol::{self, AtkIdentity, BatteryValue},
+    model::{BatteryValue, Reading},
+    protocol::{self, AtkIdentity},
 };
 use std::{
     collections::HashMap,
     io, thread,
     time::{Duration, Instant},
 };
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Reading {
-    pub device_key: String,
-    pub last_known: Option<BatteryValue>,
-    pub name: String,
-    pub identity: String,
-    pub value: Option<BatteryValue>,
-    pub detail: String,
-}
-impl Reading {
-    pub fn value_text(&self) -> String {
-        match self.value {
-            Some(BatteryValue::Percent(n)) => format!("{n}%"),
-            Some(BatteryValue::PercentCharging(n)) => format!("{n}% ⚡"),
-            Some(BatteryValue::Charging) => "Charging".into(),
-            Some(BatteryValue::Level(level)) => level.label().into(),
-            None => match self.last_known {
-                Some(BatteryValue::Percent(n)) => format!("~{n}%"),
-                Some(BatteryValue::PercentCharging(n)) => format!("~{n}%"),
-                Some(BatteryValue::Charging) => "~Charging".into(),
-                Some(BatteryValue::Level(level)) => format!("~{}", level.label()),
-                None => "--".into(),
-            },
-        }
-    }
-}
 
 #[derive(Debug, Clone)]
 pub struct DeviceIdentity {
@@ -377,7 +351,7 @@ fn sorted_readings(values: HashMap<String, Reading>) -> Vec<Reading> {
 #[cfg(test)]
 mod regression {
     use super::*;
-    use crate::protocol::BatteryLevel;
+    use crate::model::BatteryLevel;
 
     fn sample(key: &str, value: Option<BatteryValue>) -> Reading {
         Reading {

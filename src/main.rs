@@ -4,6 +4,7 @@ mod config;
 mod controllers;
 mod drivers;
 mod hid;
+mod model;
 mod panel;
 mod protocol;
 mod receivers;

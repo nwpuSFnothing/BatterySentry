@@ -1,8 +1,7 @@
 //! Native XInput replacement. Only enabled in a detected Xbox USB receiver environment.
 use crate::{
-    drivers::Reading,
     hid::Interface,
-    protocol::{BatteryLevel, BatteryValue},
+    model::{BatteryLevel, BatteryValue, Reading},
     win::wide,
 };
 use std::{mem::size_of, ptr};
