@@ -173,6 +173,21 @@ fn decode(k: Format, b: &[u8], previous: Option<Sample>) -> Option<Sample> {
     }
 }
 
+#[test]
+fn synthetic_jbl_disconnect_and_invalid_levels() {
+    let parse = |bytes: &[u8], previous| decode(Format::Jbl, bytes, previous);
+    let sample = parse(&[8, 74], None).unwrap();
+    assert_eq!(sample.percent, Some(74));
+    for bytes in [&[8][..], &[7, 74], &[8, 101], &[9, 2]] {
+        assert!(parse(bytes, Some(sample)).is_none());
+    }
+    assert!(parse(&[9, 0], None).is_none());
+    let stale = parse(&[9, 0], Some(sample)).unwrap();
+    assert!(stale.stale);
+    assert_eq!(stale.percent, Some(74));
+    assert_eq!(parse(&[9, 1], Some(stale)), Some(sample));
+}
+
 #[derive(Debug)]
 pub struct Report {
     pub path: String,

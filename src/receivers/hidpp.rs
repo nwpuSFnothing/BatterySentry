@@ -13,6 +13,39 @@ enum Reply {
     Payload(Vec<u8>),
     Fault(u8),
 }
+fn reply(b: &[u8], slot: u8, feature: u8, function_id: u8) -> Option<Reply> {
+    if b.len() < 6 || !matches!(b[0], 0x10 | 0x11) || b[1] != slot {
+        return None;
+    }
+    if b[2] == feature && b[3] == function_id {
+        return Some(Reply::Payload(b[4..].to_vec()));
+    }
+    if matches!((b[0], b[2]), (0x10, 0x8f) | (0x11, 0xff)) && b[3] == feature && b[4] == function_id
+    {
+        return Some(Reply::Fault(b[5]));
+    }
+    None
+}
+
+#[test]
+fn synthetic_hidpp_matches_slot_function_and_fault() {
+    let payload = [0x11, 2, 4, 0x1e, 82, 1];
+    let parse = |b: &[u8]| reply(b, 2, 4, 0x1e);
+    assert!(matches!(parse(&payload), Some(Reply::Payload(data)) if data==[82,1]));
+    for len in 0..payload.len() {
+        assert!(parse(&payload[..len]).is_none());
+    }
+    for index in 0..4 {
+        let mut wrong = payload;
+        wrong[index] = 0;
+        assert!(parse(&wrong).is_none());
+    }
+    assert!(matches!(
+        parse(&[0x10, 2, 0x8f, 4, 0x1e, 7]),
+        Some(Reply::Fault(7))
+    ));
+}
+
 struct Slot<'a, 'b> {
     channels: &'a [(&'b Interface, Transport)],
     number: u8,
@@ -31,19 +64,7 @@ impl Slot<'_, '_> {
         let count = parameters.len().min(16);
         command[4..4 + count].copy_from_slice(&parameters[..count]);
         exchange(self.channels, 0, &command, timeout, |b| {
-            if b.len() < 6 || !matches!(b[0], 0x10 | 0x11) || b[1] != self.number {
-                return None;
-            }
-            if b[2] == feature && b[3] == function_id {
-                return Some(Reply::Payload(b[4..].to_vec()));
-            }
-            if matches!((b[0], b[2]), (0x10, 0x8f) | (0x11, 0xff))
-                && b[3] == feature
-                && b[4] == function_id
-            {
-                return Some(Reply::Fault(b[5]));
-            }
-            None
+            reply(b, self.number, feature, function_id)
         })
         .ok()
         .flatten()

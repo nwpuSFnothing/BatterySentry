@@ -13,6 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+mod fixtures;
+
 fn padded(size: usize, prefix: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0; size.max(prefix.len())];
     bytes[..prefix.len()].copy_from_slice(prefix);
