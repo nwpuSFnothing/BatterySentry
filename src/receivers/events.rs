@@ -309,3 +309,61 @@ impl Drop for Reports {
         }
     }
 }
+#[cfg(test)]
+mod ordering {
+    use super::*;
+    use crate::model::BatteryValue;
+    use std::time::Instant;
+
+    fn sample(n: u8) -> Reading {
+        Reading {
+            device_key: "usb:test:device".into(),
+            name: "fixture".into(),
+            identity: String::new(),
+            value: Some(BatteryValue::Percent(n)),
+            last_known: None,
+            detail: String::new(),
+        }
+    }
+
+    #[test]
+    fn queued_removal_can_still_return_old_report() {
+        let (tx, rx) = mpsc::channel();
+        let mut reports = Reports::default();
+        reports.sender = Some(tx);
+        reports
+            .values
+            .lock()
+            .unwrap()
+            .insert("removed".into(), sample(80));
+        reports.sync(&[]).unwrap();
+        // Hold the listener at recv until the scanner has read its snapshot.
+        assert_eq!(reports.readings(), [sample(80)]);
+        assert!(rx.recv().unwrap().unwrap().is_empty());
+    }
+
+    #[test]
+    fn snapshot_message_can_follow_a_newer_notification() {
+        let mut reports = Reports::default();
+        let (tx, rx) = mpsc::channel();
+        let old = Instant::now();
+        let new = old + Duration::from_millis(1);
+        let events = tx.clone();
+        reports.set_notify(move |row| events.send((new, vec![row])).unwrap());
+        reports
+            .values
+            .lock()
+            .unwrap()
+            .insert("path".into(), sample(80));
+        let snapshot = reports.readings();
+        reports
+            .values
+            .lock()
+            .unwrap()
+            .insert("path".into(), sample(79));
+        reports.notify.as_ref().unwrap()(sample(79));
+        tx.send((old, snapshot)).unwrap();
+        assert_eq!(rx.recv().unwrap(), (new, vec![sample(79)]));
+        assert_eq!(rx.recv().unwrap(), (old, vec![sample(80)]));
+    }
+}
