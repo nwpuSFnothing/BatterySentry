@@ -364,9 +364,71 @@ impl Scanner {
                 values.insert(reading.device_key.clone(), reading);
             }
         }
-        let mut readings: Vec<_> = values.into_values().collect();
-        readings.sort_by(|a, b| a.device_key.cmp(&b.device_key));
-        Ok(readings)
+        Ok(sorted_readings(values))
+    }
+}
+
+fn sorted_readings(values: HashMap<String, Reading>) -> Vec<Reading> {
+    let mut readings: Vec<_> = values.into_values().collect();
+    readings.sort_by(|a, b| a.device_key.cmp(&b.device_key));
+    readings
+}
+
+#[cfg(test)]
+mod regression {
+    use super::*;
+    use crate::protocol::BatteryLevel;
+
+    fn sample(key: &str, value: Option<BatteryValue>) -> Reading {
+        Reading {
+            device_key: key.into(),
+            name: "Same model".into(),
+            identity: String::new(),
+            value,
+            last_known: None,
+            detail: String::new(),
+        }
+    }
+
+    #[test]
+    fn value_text_distinguishes_live_cached_and_missing() {
+        use BatteryValue::*;
+        assert_eq!(sample("a", None).value_text(), "--");
+        for (value, live, cached) in [
+            (Percent(0), "0%", "~0%"),
+            (PercentCharging(83), "83% ⚡", "~83%"),
+            (Charging, "Charging", "~Charging"),
+            (Level(BatteryLevel::Low), "Low", "~Low"),
+        ] {
+            let mut reading = sample("a", Some(value));
+            assert_eq!(reading.value_text(), live);
+            reading.last_known = reading.value.take();
+            assert_eq!(reading.value_text(), cached);
+        }
+    }
+
+    #[test]
+    fn same_model_instances_sort_by_key_and_cache_without_renewing() {
+        let mut rows = sorted_readings(
+            [("path-b", 21), ("path-a", 84)]
+                .into_iter()
+                .map(|(key, n)| (key.into(), sample(key, Some(BatteryValue::Percent(n)))))
+                .collect(),
+        );
+        assert_eq!(rows.len(), 2);
+        let start = Instant::now();
+        let mut cache = ReadingCache::default();
+        cache.apply(&mut rows, start);
+        for row in &mut rows {
+            row.value = None;
+        }
+        for seconds in [60, 1800] {
+            cache.apply(&mut rows, start + Duration::from_secs(seconds));
+            assert_eq!(rows[0].value_text(), "~84%");
+            assert_eq!(rows[1].value_text(), "~21%");
+        }
+        cache.apply(&mut rows, start + Duration::from_secs(1801));
+        assert!(rows.iter().all(|row| row.value_text() == "--"));
     }
 }
 
