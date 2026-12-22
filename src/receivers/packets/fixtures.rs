@@ -59,6 +59,10 @@ fn feature_report_preserves_wait_and_approximation() {
 
 #[test]
 fn headset_levels_and_charging() {
+    assert_eq!(
+        headsets::request(0),
+        (&[6, 0x18][..], 2, "SteelSeries Arctis 7")
+    );
     assert_eq!(headset_sample(0, &[6, 0, 99]), Sample::percent(99, false));
     assert_eq!(headset_sample(0, &[6, 0, 101]), None);
     assert_eq!(headset_sample(0, &[6, 0]), None);
