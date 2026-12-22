@@ -1,8 +1,12 @@
 //! Read-only taskbar discovery. Never resizes Explorer or another application's window.
+mod accessibility;
 mod geometry;
+mod native;
 use crate::win::wide;
 pub use geometry::{Alignment, Span, is_free, right_aligned, stable_placement};
 use geometry::{intersects, popup_near_bar, rightmost_gap};
+pub use native::current_occupied;
+use native::native_occupied;
 use std::{
     io, ptr,
     sync::{
@@ -130,89 +134,6 @@ pub struct Layout {
     pub dpi: u32,
     pub reason: String,
 }
-struct NativeScan {
-    bar: RECT,
-    explorer: u32,
-    own: u32,
-    occupied: Vec<Span>,
-}
-unsafe extern "system" fn collect_native(hwnd: HWND, context: LPARAM) -> i32 {
-    // SAFETY: Enum callbacks are synchronous; context points to its live scan record.
-    unsafe {
-        let s = &mut *(context as *mut NativeScan);
-        if IsWindowVisible(hwnd) == 0 {
-            return 1;
-        }
-        let mut pid = 0;
-        GetWindowThreadProcessId(hwnd, &mut pid);
-        if pid == s.own {
-            return 1;
-        }
-        let mut r = RECT::default();
-        if GetWindowRect(hwnd, &mut r) == 0
-            || !intersects(&s.bar, &r)
-            || r.bottom - r.top > (s.bar.bottom - s.bar.top) * 2
-        {
-            return 1;
-        }
-        let mut class = [0u16; 128];
-        let n = GetClassNameW(hwnd, class.as_mut_ptr(), 128);
-        let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
-        // Foreign children include LiteMonitor and other taskbar widgets. Shell
-        // containers are not occupied in their entirety: UIA measures their buttons.
-        if pid != s.explorer
-            || matches!(
-                class.as_str(),
-                "TrayNotifyWnd" | "Start" | "TrayClockWClass" | "TrayShowDesktopButtonWClass"
-            )
-        {
-            s.occupied.push(Span {
-                left: r.left,
-                right: r.right,
-            });
-        }
-        1
-    }
-}
-
-fn native_occupied(bar: HWND, bounds: RECT, explorer: u32) -> io::Result<Vec<Span>> {
-    let mut scan = NativeScan {
-        bar: bounds,
-        explorer,
-        own: std::process::id(),
-        occupied: Vec::new(),
-    };
-    // SAFETY: callbacks are synchronous and receive this live, uniquely borrowed scan.
-    unsafe {
-        EnumChildWindows(
-            bar,
-            Some(collect_native),
-            (&mut scan as *mut NativeScan) as isize,
-        );
-        if EnumWindows(
-            Some(collect_native),
-            (&mut scan as *mut NativeScan) as isize,
-        ) == 0
-        {
-            return Err(crate::win::error("Read taskbar occupants"));
-        }
-    }
-    Ok(scan.occupied)
-}
-
-pub fn current_occupied(bar: HWND) -> io::Result<(RECT, Vec<Span>)> {
-    let mut bounds = RECT::default();
-    let mut explorer = 0;
-    // SAFETY: the live taskbar handle is only queried, with bounded output buffers.
-    unsafe {
-        if GetWindowRect(bar, &mut bounds) == 0 || GetWindowThreadProcessId(bar, &mut explorer) == 0
-        {
-            return Err(crate::win::error("Read current taskbar geometry"));
-        }
-    }
-    Ok((bounds, native_occupied(bar, bounds, explorer)?))
-}
-
 fn snapshot(automation: Option<&IUIAutomation>) -> Layout {
     // SAFETY: read-only enumeration with bounded stack buffers and a synchronous
     // callback. COM interfaces are used on their dedicated initialized thread.
@@ -263,64 +184,7 @@ fn snapshot(automation: Option<&IUIAutomation>) -> Layout {
         }
         let mut occupied = native_occupied(bar, bounds, explorer).unwrap_or_default();
         debug_layout("native enumeration complete");
-        let mut uia_ok = false;
-        let mut cached_spans = Vec::new();
-        if let Some(automation) = automation
-            && let Ok(root) = automation.ElementFromHandle(windows::Win32::Foundation::HWND(bar))
-            && let Ok(condition) = automation.CreateTrueCondition()
-            && let Ok(cache) = automation.CreateCacheRequest()
-            && [
-                UIA_ProcessIdPropertyId,
-                UIA_ControlTypePropertyId,
-                UIA_IsOffscreenPropertyId,
-                UIA_BoundingRectanglePropertyId,
-            ]
-            .into_iter()
-            .all(|property| cache.AddProperty(property).is_ok())
-            && let Ok(elements) = root.FindAllBuildCache(TreeScope_Descendants, &condition, &cache)
-            && let Ok(count) = elements.Length()
-        {
-            let started = Instant::now();
-            let mut complete = count <= 512;
-            for i in 0..count.min(512) {
-                if started.elapsed() >= Duration::from_millis(700) {
-                    complete = false;
-                    break;
-                }
-                let Ok(e) = elements.GetElement(i) else {
-                    continue;
-                };
-                if e.CachedProcessId().ok() == Some(std::process::id() as i32)
-                    || e.CachedIsOffscreen().map(|v| v.as_bool()).unwrap_or(true)
-                {
-                    continue;
-                }
-                let kind = e.CachedControlType().map(|v| v.0).unwrap_or(0);
-                // Buttons, images, list/menu/tab items and text; exclude large
-                // containers and blank XAML hosts so their gaps remain usable.
-                if !matches!(kind, 50000 | 50006 | 50007 | 50011 | 50019 | 50020 | 50023) {
-                    continue;
-                }
-                if let Ok(r) = e.CachedBoundingRectangle() {
-                    let r = RECT {
-                        left: r.left,
-                        top: r.top,
-                        right: r.right,
-                        bottom: r.bottom,
-                    };
-                    if intersects(&bounds, &r) && r.right > r.left {
-                        cached_spans.push(Span {
-                            left: r.left,
-                            right: r.right,
-                        });
-                    }
-                }
-            }
-            uia_ok = complete && !cached_spans.is_empty();
-            if uia_ok {
-                occupied.extend(cached_spans);
-            }
-        }
+        let uia_ok = accessibility::refine(automation, bar, bounds, &mut occupied);
         debug_layout("UIA enumeration complete");
         let trusted_occupied = occupied.clone();
         let mut provisional = false;
