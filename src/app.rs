@@ -1,5 +1,6 @@
 //! Native message-driven tray and lazily-created borderless panel, in one process.
 mod actions;
+mod batch;
 mod lifecycle;
 mod widget;
 pub use lifecycle::run;
@@ -125,27 +126,10 @@ impl App {
         }
     }
     fn results(&mut self) {
-        let result = self.worker.as_ref().and_then(Worker::try_result);
-        if let Some(result) = result {
-            let complete = result.as_ref().map_or(true, |r| r.complete);
-            let result = result.map(|r| {
-                if r.complete {
-                    return r.values;
-                }
-                let mut values = self.readings.clone();
-                for reading in r.values {
-                    if let Some(old) = values
-                        .iter_mut()
-                        .find(|old| old.device_key == reading.device_key)
-                    {
-                        *old = reading;
-                    } else {
-                        values.push(reading);
-                    }
-                }
-                values.sort_by(|a, b| a.device_key.cmp(&b.device_key));
-                values
-            });
+        if let Some(worker) = &self.worker
+            && let Some(batch::Batch { result, complete }) =
+                batch::drain(&self.readings, std::iter::from_fn(|| worker.try_result()))
+        {
             if !complete && result.as_ref().is_ok_and(|values| values == &self.readings) {
                 return;
             }
