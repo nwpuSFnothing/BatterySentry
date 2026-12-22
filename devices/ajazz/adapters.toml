@@ -1,0 +1,26 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "ajazz"
+vid = 0x248a
+pid = 0x5c2e
+name = "AJAZZ Device"
+
+[[adapters]]
+protocol = "ajazz"
+vid = 0x248a
+pid = 0x5d2e
+name = "AJAZZ Device"
+
+[[adapters]]
+protocol = "ajazz"
+vid = 0x248a
+pid = 0x5e2e
+name = "AJAZZ Device"
+
+[[adapters]]
+protocol = "ajazz"
+vid = 0x249a
+pid = 0x5c2f
+name = "AJAZZ Device"

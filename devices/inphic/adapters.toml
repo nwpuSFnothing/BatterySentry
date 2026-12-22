@@ -1,0 +1,14 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "inphic"
+vid = 0x248a
+pid = 0x5b2e
+name = "Inphic Device"
+
+[[adapters]]
+protocol = "inphic"
+vid = 0x248a
+pid = 0x5b2f
+name = "Inphic Device"

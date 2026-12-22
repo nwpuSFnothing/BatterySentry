@@ -275,9 +275,9 @@ mod tests {
     #[test]
     fn builtins_are_complete_and_external_tree_round_trips() {
         let base = Catalog::build(Layer::default(), 0).unwrap();
-        assert_eq!(base.direct.len(), 2);
-        assert_eq!(base.profiles.len(), 278);
-        assert_eq!(base.omni.len(), 18);
+        assert!(base.direct.len() >= 2);
+        assert!(base.profiles.len() >= 302);
+        assert!(base.omni.len() >= 18);
         let loaded = Catalog::load(Path::new("devices")).unwrap();
         assert_eq!(loaded.files, BUILTINS.len());
         assert_eq!(

@@ -1,0 +1,20 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "compx_ff04"
+vid = 0x373b
+pid = 0x1119
+name = "ATK / VXE Device"
+
+[[adapters]]
+protocol = "compx_ff04"
+vid = 0x373b
+pid = 0x111a
+name = "ATK / VXE Device"
+
+[[adapters]]
+protocol = "keyboard"
+vid = 0x373b
+pid = 0x1012
+name = "ATK Z87 Pro"

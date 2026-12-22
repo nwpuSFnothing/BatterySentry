@@ -1,0 +1,14 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "rapoo"
+vid = 0x24ae
+pid = 0x1231
+name = "Rapoo VT3 PRO"
+
+[[adapters]]
+protocol = "rapoo"
+vid = 0x24ae
+pid = 0x4431
+name = "Rapoo VT3 PRO"

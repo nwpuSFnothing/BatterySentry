@@ -1,0 +1,26 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "gmouse"
+vid = 0x3837
+pid = 0x4245
+name = "MCHOSE Device"
+
+[[adapters]]
+protocol = "gmouse"
+vid = 0xa8a5
+pid = 0x2255
+name = "MCHOSE Device"
+
+[[adapters]]
+protocol = "realtek"
+vid = 0x5253
+pid = 0x1020
+name = "MCHOSE Device"
+
+[[adapters]]
+protocol = "realtek"
+vid = 0x5253
+pid = 0x0031
+name = "MCHOSE Device"

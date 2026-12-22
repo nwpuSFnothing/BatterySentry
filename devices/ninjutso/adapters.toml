@@ -1,0 +1,14 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "nordic"
+vid = 0x1915
+pid = 0xae1c
+name = "Ninjutso Sora V2"
+
+[[adapters]]
+protocol = "nordic"
+vid = 0x1915
+pid = 0xae11
+name = "Ninjutso Sora V2"

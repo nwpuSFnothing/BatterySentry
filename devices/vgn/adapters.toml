@@ -1,0 +1,8 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "keyboard"
+vid = 0x320f
+pid = 0x5088
+name = "VGN Device"
