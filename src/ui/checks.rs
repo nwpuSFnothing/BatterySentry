@@ -37,9 +37,9 @@ fn readings(count: usize) -> Vec<Reading> {
             },
             last_known: (i == 2).then_some(BatteryValue::Percent(65)),
             detail: if i == 2 {
-                "Last read 32s ago".into()
+                crate::model::Detail::Cached { seconds: 32 }
             } else {
-                "Connected via 2.4 GHz".into()
+                crate::model::Detail::Connected
             },
         })
         .collect()

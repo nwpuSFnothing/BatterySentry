@@ -6,7 +6,7 @@ mod packets;
 
 use crate::{
     hid::{Interface, Transport},
-    model::{BatteryValue, Reading},
+    model::{BatteryValue, Detail, Reading},
 };
 use models::{Model, Table};
 use std::{
@@ -245,15 +245,14 @@ fn reading(i: &Interface, slot: &str, label: &str, sample: Sample) -> Reading {
         value: if sample.stale { None } else { value },
         last_known: if sample.stale { value } else { None },
         detail: if sample.stale {
-            "Cached · receiver has no current reading"
+            Detail::ReceiverStale
         } else if sample.approximate {
-            "Receiver · approximate battery level"
+            Detail::Approximate
         } else if sample.charging {
-            "Connected via receiver · charging"
+            Detail::ReceiverCharging
         } else {
-            "Connected via 2.4 GHz"
-        }
-        .into(),
+            Detail::Connected
+        },
     }
 }
 fn exchange<T>(
@@ -348,7 +347,7 @@ pub fn standard_reading(i: &Interface) -> Reading {
     };
     let mut value = reading(i, "device", label, sample);
     if percent.is_none() {
-        value.detail = "No current HID battery report".into();
+        value.detail = Detail::NoHidReport;
     }
     value
 }

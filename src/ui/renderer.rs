@@ -629,7 +629,7 @@ mod tests {
                 name: "ATK A9 Plus NK".into(),
                 value: Some(BatteryValue::Percent(83)),
                 last_known: None,
-                detail: String::new(),
+                detail: crate::model::Detail::Connected,
             },
             Reading {
                 device_key: "aula".into(),
@@ -637,7 +637,7 @@ mod tests {
                 name: "AULA F87 Pro".into(),
                 value: Some(BatteryValue::Charging),
                 last_known: None,
-                detail: String::new(),
+                detail: crate::model::Detail::DirectCharging,
             },
         ];
         // SAFETY: all native windows, DCs and renderer resources stay on this test thread.

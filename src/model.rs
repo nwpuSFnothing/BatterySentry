@@ -5,16 +5,6 @@ pub enum BatteryLevel {
     Medium,
     Full,
 }
-impl BatteryLevel {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Empty => "Empty",
-            Self::Low => "Low",
-            Self::Medium => "Medium",
-            Self::Full => "Full",
-        }
-    }
-}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatteryValue {
     Percent(u8),
@@ -68,22 +58,20 @@ pub struct Reading {
     pub name: String,
     pub identity: String,
     pub value: Option<BatteryValue>,
-    pub detail: String,
+    pub detail: Detail,
 }
-impl Reading {
-    pub fn value_text(&self) -> String {
-        match self.value {
-            Some(BatteryValue::Percent(n)) => format!("{n}%"),
-            Some(BatteryValue::PercentCharging(n)) => format!("{n}% ⚡"),
-            Some(BatteryValue::Charging) => "Charging".into(),
-            Some(BatteryValue::Level(level)) => level.label().into(),
-            None => match self.last_known {
-                Some(BatteryValue::Percent(n)) => format!("~{n}%"),
-                Some(BatteryValue::PercentCharging(n)) => format!("~{n}%"),
-                Some(BatteryValue::Charging) => "~Charging".into(),
-                Some(BatteryValue::Level(level)) => format!("~{}", level.label()),
-                None => "--".into(),
-            },
-        }
-    }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Detail {
+    Connected,
+    DirectCharging,
+    ReceiverCharging,
+    LevelOnly,
+    Approximate,
+    ReceiverStale,
+    Cached { seconds: u64 },
+    NoReply,
+    NoHidReport,
+    Expired,
+    Io(String),
 }

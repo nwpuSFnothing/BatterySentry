@@ -55,7 +55,7 @@ pub(crate) fn handle(args: &[String]) -> bool {
                 r.name,
                 r.value_text(),
                 r.identity,
-                r.detail
+                r.detail.text()
             );
         }
         return true;

@@ -193,7 +193,7 @@ impl View<'_> {
                 label_x - GAP
             };
             c.text(
-                &reading.detail,
+                &reading.detail.text(),
                 64,
                 y + 36,
                 (detail_right - 64).max(0),

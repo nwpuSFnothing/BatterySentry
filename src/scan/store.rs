@@ -1,5 +1,5 @@
 use crate::{
-    model::{DeviceId, Reading},
+    model::{Detail, DeviceId, Reading},
     receivers::Report,
 };
 use std::{
@@ -49,7 +49,9 @@ impl DeviceStore {
             let age = at.saturating_duration_since(*observed);
             row.last_known = last.value.filter(|_| age <= TTL);
             if row.last_known.is_some() {
-                row.detail = format!("Cached · last read {}s ago", age.as_secs());
+                row.detail = Detail::Cached {
+                    seconds: age.as_secs(),
+                };
             }
         }
         true
@@ -67,7 +69,7 @@ impl DeviceStore {
                     && row.value.is_none()
                 {
                     row.last_known = None;
-                    row.detail = "No current reading".into();
+                    row.detail = Detail::Expired;
                 }
                 return false;
             }
@@ -84,7 +86,9 @@ impl DeviceStore {
             }
             let mut cached = old.clone();
             cached.last_known = cached.value.take();
-            cached.detail = format!("Cached · last read {}s ago", age.as_secs());
+            cached.detail = Detail::Cached {
+                seconds: age.as_secs(),
+            };
             values.insert(id.clone(), cached);
             true
         });
@@ -109,7 +113,7 @@ mod ordering {
             identity: String::new(),
             value: Some(BatteryValue::Percent(n)),
             last_known: None,
-            detail: String::new(),
+            detail: Detail::Connected,
         }
     }
     #[test]

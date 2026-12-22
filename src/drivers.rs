@@ -1,7 +1,7 @@
 //! Validated receiver protocols. Names are resolved independently from battery reads.
 use crate::{
     hid::{Interface, Transport},
-    model::{BatteryValue, Reading},
+    model::{BatteryValue, Detail, Reading},
     protocol::{self, AtkIdentity},
 };
 use std::{
@@ -182,21 +182,20 @@ pub(crate) fn scan_interface(
         ),
         identity: format!("{:04X}:{:04X}", iface.vid, iface.pid),
         value: None,
-        detail: String::new(),
+        detail: Detail::NoReply,
     };
     match Transport::open(iface) {
         Ok(transport) => {
             match driver.query(&transport) {
                 Ok(value) => reading.value = value,
-                Err(e) => reading.detail = e.to_string(),
+                Err(e) => reading.detail = Detail::Io(e.to_string()),
             }
             if let Some(value) = reading.value {
                 reading.detail = if value.charging() {
-                    "Receiver connected · charging"
+                    Detail::DirectCharging
                 } else {
-                    "Connected via 2.4 GHz"
-                }
-                .into();
+                    Detail::Connected
+                };
                 publish(reading.clone());
                 let reusable = cached.is_some_and(|c| {
                     now.saturating_duration_since(c.checked)
@@ -219,11 +218,9 @@ pub(crate) fn scan_interface(
                         checked: now,
                     });
                 }
-            } else if reading.detail.is_empty() {
-                reading.detail = "No reply · wake the device and refresh".into();
             }
         }
-        Err(e) => reading.detail = e.to_string(),
+        Err(e) => reading.detail = Detail::Io(e.to_string()),
     }
     if let Some(id) = identity_cache.as_ref().and_then(|c| c.identity.as_ref()) {
         reading.name = id.display_name(driver.brand());

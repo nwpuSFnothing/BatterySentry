@@ -104,7 +104,7 @@ pub fn read(interfaces: &[Interface]) -> Vec<Reading> {
                 identity: "XInput".into(),
                 value: Some(BatteryValue::Level(level)),
                 last_known: None,
-                detail: "Wireless receiver · battery level only".into(),
+                detail: crate::model::Detail::LevelOnly,
             })
         })
         .collect()

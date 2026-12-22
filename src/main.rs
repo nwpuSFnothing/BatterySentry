@@ -7,6 +7,7 @@ mod drivers;
 mod hid;
 mod model;
 mod panel;
+mod presentation;
 mod protocol;
 mod receivers;
 mod scan;

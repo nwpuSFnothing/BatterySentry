@@ -344,7 +344,7 @@ fn idle_report_is_queued_before_wakeup_without_refresh() {
         identity: String::new(),
         value: Some(crate::model::BatteryValue::Percent(79)),
         last_known: None,
-        detail: String::new(),
+        detail: crate::model::Detail::Connected,
     };
     deliver(
         &out,

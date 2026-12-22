@@ -210,7 +210,7 @@ mod regression {
             identity: String::new(),
             value,
             last_known: None,
-            detail: String::new(),
+            detail: crate::model::Detail::NoReply,
         }
     }
 
