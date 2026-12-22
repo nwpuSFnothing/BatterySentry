@@ -99,7 +99,7 @@ pub fn read(interfaces: &[Interface]) -> Vec<Reading> {
                 _ => return None,
             };
             Some(Reading {
-                device_key: format!("xinput:{slot}"),
+                device_key: format!("xinput:{slot}").into(),
                 name: format!("Xbox Controller {}", slot + 1),
                 identity: "XInput".into(),
                 value: Some(BatteryValue::Level(level)),

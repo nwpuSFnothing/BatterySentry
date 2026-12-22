@@ -1,7 +1,7 @@
 //! Validated receiver protocols. Names are resolved independently from battery reads.
 use crate::{
     hid::{self, Interface, Transport},
-    model::{BatteryValue, Reading},
+    model::{BatteryValue, DeviceId, Reading},
     protocol::{self, AtkIdentity},
 };
 use std::{
@@ -172,7 +172,7 @@ pub struct Scanner {
     identities: HashMap<String, CachedIdentity>,
     interfaces: Option<(Vec<Interface>, Instant)>,
     reports: crate::receivers::Reports,
-    previous: HashMap<String, (Reading, Instant)>,
+    previous: HashMap<DeviceId, (Reading, Instant)>,
     xbox_receiver: bool,
     xbox_checked: Option<Instant>,
     standard_interfaces: Option<Vec<Interface>>,
@@ -208,7 +208,7 @@ impl Scanner {
         self.identities
             .retain(|path, _| interfaces.iter().any(|i| &i.path == path));
         self.reports.sync(&interfaces)?;
-        let mut values: HashMap<String, Reading> = self
+        let mut values: HashMap<DeviceId, Reading> = self
             .reports
             .readings()
             .into_iter()
@@ -218,8 +218,9 @@ impl Scanner {
         self.previous.retain(|_, (r, at)| {
             now.saturating_duration_since(*at) <= Duration::from_secs(1800)
                 && interfaces.iter().any(|i| {
-                    r.device_key == i.path
+                    r.device_key.as_str() == i.path
                         || r.device_key
+                            .as_str()
                             .starts_with(&format!("usb:{}:", crate::receivers::key(i)))
                 })
         });
@@ -342,7 +343,7 @@ impl Scanner {
     }
 }
 
-fn sorted_readings(values: HashMap<String, Reading>) -> Vec<Reading> {
+fn sorted_readings(values: HashMap<DeviceId, Reading>) -> Vec<Reading> {
     let mut readings: Vec<_> = values.into_values().collect();
     readings.sort_by(|a, b| a.device_key.cmp(&b.device_key));
     readings
@@ -382,6 +383,19 @@ mod regression {
     }
 
     #[test]
+    fn distinct_slots_survive_grouping_with_original_keys() {
+        let rows = sorted_readings(
+            ["usb:r:slot:2", "usb:r:slot:1", "usb:r:slot:2"]
+                .into_iter()
+                .map(|key| (DeviceId::from(key.to_owned()), sample(key, None)))
+                .collect(),
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].device_key.to_string(), "usb:r:slot:1");
+        assert_eq!(rows[1].device_key, DeviceId::from("usb:r:slot:2"));
+    }
+
+    #[test]
     fn same_model_instances_sort_by_key_and_cache_without_renewing() {
         let mut rows = sorted_readings(
             [("path-b", 21), ("path-a", 84)]
@@ -415,7 +429,7 @@ fn scan_interface(
 ) -> (Reading, Option<CachedIdentity>) {
     let mut identity_cache = cached.cloned();
     let mut reading = Reading {
-        device_key: iface.path.clone(),
+        device_key: iface.path.clone().into(),
         last_known: None,
         name: cached.and_then(|c| c.identity.as_ref()).map_or_else(
             || format!("{} Device", driver.brand()),
@@ -478,7 +492,7 @@ pub fn scan() -> io::Result<Vec<Reading>> {
 }
 
 #[derive(Debug, Default)]
-pub struct ReadingCache(HashMap<String, (BatteryValue, Instant)>);
+pub struct ReadingCache(HashMap<DeviceId, (BatteryValue, Instant)>);
 impl ReadingCache {
     pub fn apply(&mut self, readings: &mut [Reading], now: Instant) {
         self.0

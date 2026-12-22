@@ -239,7 +239,7 @@ pub fn supported(i: &Interface) -> bool {
 fn reading(i: &Interface, slot: &str, label: &str, sample: Sample) -> Reading {
     let value = sample.value();
     Reading {
-        device_key: format!("usb:{}:{slot}", key(i)),
+        device_key: format!("usb:{}:{slot}", key(i)).into(),
         name: label.to_owned(),
         identity: format!("{:04X}:{:04X}", i.vid, i.pid),
         value: if sample.stale { None } else { value },

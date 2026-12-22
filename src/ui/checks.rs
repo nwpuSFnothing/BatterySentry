@@ -22,7 +22,7 @@ impl Drop for Window {
 fn readings(count: usize) -> Vec<Reading> {
     (0..count)
         .map(|i| Reading {
-            device_key: format!("fixture-{i}"),
+            device_key: format!("fixture-{i}").into(),
             identity: String::new(),
             name: if i == 0 {
                 "ATK A9 Plus NK".into()
