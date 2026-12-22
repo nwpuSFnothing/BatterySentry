@@ -10,6 +10,7 @@ use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::PostMessageW
 
 enum Work {
     Scan(Request),
+    Reports,
     Stop,
 }
 pub(super) struct ScanResult {
@@ -26,14 +27,17 @@ impl Worker {
         let (commands, rx) = mpsc::channel();
         let (tx, results) = mpsc::channel();
         let address = hwnd as usize;
+        let wake = commands.clone();
         let join = thread::Builder::new()
             .name("battery-reader".into())
             .spawn(move || {
                 let mut cache = drivers::ReadingCache::default();
                 let mut scanner = crate::scan::Scanner::default();
-                let events = tx.clone();
-                scanner.set_notify(move |value| {
-                    if events
+                scanner.set_notify(move || {
+                    let _ = wake.send(Work::Reports);
+                });
+                let publish = |value| {
+                    if tx
                         .send(Ok(ScanResult {
                             values: vec![value],
                             complete: false,
@@ -45,28 +49,23 @@ impl Worker {
                             PostMessageW(address as HWND, WM_RESULTS, 0, 0);
                         }
                     }
-                });
+                };
                 while let Ok(work) = rx.recv() {
                     match work {
                         Work::Stop => break,
+                        Work::Reports => {
+                            for row in scanner.pending() {
+                                publish(row);
+                            }
+                            continue;
+                        }
                         Work::Scan(Request::Rescan) => scanner.invalidate_identities(),
                         Work::Scan(Request::Refresh) => {}
                     }
                     let values = scanner
                         .scan_with(|mut value| {
                             cache.update(&mut value, Instant::now());
-                            if tx
-                                .send(Ok(ScanResult {
-                                    values: vec![value],
-                                    complete: false,
-                                }))
-                                .is_ok()
-                            {
-                                // SAFETY: results own their data; this message only wakes the UI thread.
-                                unsafe {
-                                    PostMessageW(address as HWND, WM_RESULTS, 0, 0);
-                                }
-                            }
+                            publish(value);
                         })
                         .map(|mut values| {
                             cache.apply(&mut values, Instant::now());

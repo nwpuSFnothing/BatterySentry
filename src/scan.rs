@@ -9,12 +9,14 @@ use std::{
     time::{Duration, Instant},
 };
 mod planner;
+mod store;
 /// The worker owns descriptor/identity caches; query threads only publish messages.
 #[derive(Debug, Default)]
 pub struct Scanner {
     identities: HashMap<String, CachedIdentity>,
     interfaces: Option<(Vec<Interface>, Instant)>,
     reports: crate::receivers::Reports,
+    store: store::DeviceStore,
     previous: HashMap<DeviceId, (Reading, Instant)>,
     xbox_receiver: bool,
     xbox_checked: Option<Instant>,
@@ -45,7 +47,7 @@ impl Scanner {
         publish: &mut impl FnMut(Reading),
     ) -> io::Result<()> {
         enum Message {
-            Value(Reading),
+            Value(Reading, Instant),
             Identity(String, Option<CachedIdentity>),
             Descriptors(Vec<Interface>),
         }
@@ -64,9 +66,9 @@ impl Scanner {
                     .name(format!("query-{}", driver.brand()))
                     .spawn_scoped(scope, move || {
                         let (reading, identity) = scan_interface(driver, iface, cached, now, |r| {
-                            let _ = sender.send(Message::Value(r));
+                            let _ = sender.send(Message::Value(r, Instant::now()));
                         });
-                        let _ = sender.send(Message::Value(reading));
+                        let _ = sender.send(Message::Value(reading, Instant::now()));
                         let _ = sender.send(Message::Identity(iface.path.clone(), identity));
                     })?;
             }
@@ -77,7 +79,7 @@ impl Scanner {
                     .spawn_scoped(scope, move || {
                         crate::receivers::query(&infos, &|readings| {
                             for r in readings {
-                                let _ = sender.send(Message::Value(r));
+                                let _ = sender.send(Message::Value(r, Instant::now()));
                             }
                         });
                     })?;
@@ -98,14 +100,17 @@ impl Scanner {
                     });
                     for i in &interfaces {
                         let reading = crate::receivers::standard_reading(i);
-                        let _ = generic.send(Message::Value(reading));
+                        let _ = generic.send(Message::Value(reading, Instant::now()));
                     }
                     let _ = generic.send(Message::Descriptors(interfaces));
                 })?;
             drop(tx);
             for message in rx {
                 match message {
-                    Message::Value(reading) => {
+                    Message::Value(reading, at) => {
+                        if !self.store.active(&reading, at) {
+                            continue;
+                        }
                         values.insert(reading.device_key.clone(), reading.clone());
                         publish(reading);
                     }
@@ -116,9 +121,6 @@ impl Scanner {
             Ok(())
         })?;
         self.standard_interfaces = next_standard;
-        for reading in self.reports.readings() {
-            values.insert(reading.device_key.clone(), reading);
-        }
         for (key, identity) in next_identities {
             if let Some(identity) = identity {
                 self.identities.insert(key, identity);
@@ -127,7 +129,13 @@ impl Scanner {
         Ok(())
     }
 
-    pub fn set_notify(&mut self, notify: impl Fn(Reading) + Send + Sync + 'static) {
+    pub fn pending(&mut self) -> Vec<Reading> {
+        self.reports
+            .pending()
+            .filter_map(|report| self.store.accept(&self.reports.paths, report))
+            .collect()
+    }
+    pub fn set_notify(&mut self, notify: impl Fn() + Send + Sync + 'static) {
         self.reports.set_notify(notify);
     }
     pub fn invalidate_identities(&mut self) {
@@ -145,12 +153,8 @@ impl Scanner {
         self.identities
             .retain(|path, _| interfaces.iter().any(|i| &i.path == path));
         self.reports.sync(&interfaces)?;
-        let mut values: HashMap<DeviceId, Reading> = self
-            .reports
-            .readings()
-            .into_iter()
-            .map(|r| (r.device_key.clone(), r))
-            .collect();
+        self.store.retain_connections(&self.reports.paths);
+        let mut values = HashMap::new();
         // Keep only attached receiver histories, and do not renew their age on cache reads.
         self.previous.retain(|_, (r, at)| {
             now.saturating_duration_since(*at) <= Duration::from_secs(1800)
@@ -188,6 +192,10 @@ impl Scanner {
                 values.insert(reading.device_key.clone(), reading);
             }
         }
+        // Only the worker publishes snapshots and deltas. Reports arriving after
+        // this drain wake the worker after it has published this snapshot.
+        self.pending();
+        self.store.overlay(&mut values);
         Ok(sorted_readings(values))
     }
 }

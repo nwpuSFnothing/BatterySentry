@@ -7,7 +7,7 @@ use crate::{
 use std::{
     collections::HashMap,
     io,
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, mpsc},
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -173,13 +173,23 @@ fn decode(k: Format, b: &[u8], previous: Option<Sample>) -> Option<Sample> {
     }
 }
 
-type Notify = Arc<dyn Fn(Reading) + Send + Sync>;
+#[derive(Debug)]
+pub struct Report {
+    pub path: String,
+    pub generation: u64,
+    pub at: std::time::Instant,
+    pub row: Reading,
+}
+
+type Notify = Arc<dyn Fn() + Send + Sync>;
+type Collection = (Interface, u64);
 #[derive(Default)]
 pub struct Reports {
-    sender: Option<mpsc::Sender<Option<Vec<Interface>>>>,
+    sender: Option<mpsc::Sender<Option<Vec<Collection>>>>,
     join: Option<JoinHandle<()>>,
-    values: Arc<Mutex<HashMap<String, Reading>>>,
-    paths: Vec<String>,
+    incoming: Option<mpsc::Receiver<Report>>,
+    next_generation: u64,
+    pub paths: HashMap<String, u64>,
     notify: Option<Notify>,
 }
 impl std::fmt::Debug for Reports {
@@ -190,7 +200,7 @@ impl std::fmt::Debug for Reports {
     }
 }
 impl Reports {
-    pub fn set_notify(&mut self, notify: impl Fn(Reading) + Send + Sync + 'static) {
+    pub fn set_notify(&mut self, notify: impl Fn() + Send + Sync + 'static) {
         self.notify = Some(Arc::new(notify));
     }
     pub fn sync(&mut self, infos: &[Interface]) -> io::Result<()> {
@@ -199,17 +209,29 @@ impl Reports {
             .filter(|i| matches(i) && !i.path.to_ascii_lowercase().contains("bth"))
             .cloned()
             .collect();
-        let paths: Vec<_> = infos.iter().map(|i| i.path.clone()).collect();
+        let mut paths = HashMap::new();
+        let infos: Vec<_> = infos
+            .into_iter()
+            .map(|i| {
+                let generation = self.paths.get(&i.path).copied().unwrap_or_else(|| {
+                    self.next_generation += 1;
+                    self.next_generation
+                });
+                paths.insert(i.path.clone(), generation);
+                (i, generation)
+            })
+            .collect();
         if self.sender.is_none() && !infos.is_empty() {
-            let (tx, rx) = mpsc::channel::<Option<Vec<Interface>>>();
-            let values = Arc::clone(&self.values);
+            let (tx, rx) = mpsc::channel::<Option<Vec<Collection>>>();
+            let (out, incoming) = mpsc::channel();
+            self.incoming = Some(incoming);
             let notify = self.notify.clone();
             self.join = Some(
                 thread::Builder::new()
                     .name("battery-reports".into())
                     .spawn(move || {
                         let mut active: Vec<(
-                            Interface,
+                            Collection,
                             Transport,
                             Format,
                             Option<Sample>,
@@ -228,24 +250,27 @@ impl Reports {
                                 let Some(infos) = update else {
                                     break;
                                 };
-                                active.retain(|(i, _, _, _, _)| {
-                                    infos.iter().any(|next: &Interface| next.path == i.path)
+                                active.retain(|((_, generation), ..)| {
+                                    infos.iter().any(|(_, next)| next == generation)
                                 });
-                                if let Ok(mut values) = values.lock() {
-                                    values.retain(|path, _| infos.iter().any(|i| &i.path == path));
-                                }
-                                for info in infos {
-                                    if active.iter().any(|(i, _, _, _, _)| i.path == info.path) {
+                                for (info, generation) in infos {
+                                    if active.iter().any(|((_, g), ..)| *g == generation) {
                                         continue;
                                     }
                                     if let (Some(kind), Ok(t)) =
                                         (format(&info), Transport::open_collection(&info))
                                     {
-                                        active.push((info, t, kind, None, title(kind, &[]).into()));
+                                        active.push((
+                                            (info, generation),
+                                            t,
+                                            kind,
+                                            None,
+                                            title(kind, &[]).into(),
+                                        ));
                                     }
                                 }
                             }
-                            active.retain_mut(|(i, t, k, previous, name)| {
+                            active.retain_mut(|((i, generation), t, k, previous, name)| {
                                 let bytes = match t.read(Duration::from_millis(50)) {
                                     Ok(Some(b)) => b,
                                     Ok(None) => return true,
@@ -271,12 +296,16 @@ impl Reports {
                                     "device".into()
                                 };
                                 let value = reading(i, &slot, name, sample);
-                                if let Ok(mut values) = values.lock() {
-                                    values.insert(i.path.clone(), value.clone());
-                                }
-                                if let Some(notify) = &notify {
-                                    notify(value);
-                                }
+                                deliver(
+                                    &out,
+                                    notify.as_ref(),
+                                    Report {
+                                        path: i.path.clone(),
+                                        generation: *generation,
+                                        at: std::time::Instant::now(),
+                                        row: value,
+                                    },
+                                );
                                 true
                             });
                         }
@@ -292,13 +321,45 @@ impl Reports {
         self.paths = paths;
         Ok(())
     }
-    pub fn readings(&self) -> Vec<Reading> {
-        self.values
-            .lock()
-            .map(|values| values.values().cloned().collect())
-            .unwrap_or_default()
+    pub fn pending(&self) -> impl Iterator<Item = Report> + '_ {
+        self.incoming.iter().flat_map(mpsc::Receiver::try_iter)
     }
 }
+fn deliver(out: &mpsc::Sender<Report>, notify: Option<&Notify>, report: Report) {
+    if out.send(report).is_ok()
+        && let Some(wake) = notify
+    {
+        wake();
+    }
+}
+
+#[test]
+fn idle_report_is_queued_before_wakeup_without_refresh() {
+    let (out, rx) = mpsc::channel();
+    let (tx, woken) = mpsc::channel();
+    let notify: Notify = Arc::new(move || tx.send(()).unwrap());
+    let row = Reading {
+        device_key: "test".into(),
+        name: String::new(),
+        identity: String::new(),
+        value: Some(crate::model::BatteryValue::Percent(79)),
+        last_known: None,
+        detail: String::new(),
+    };
+    deliver(
+        &out,
+        Some(&notify),
+        Report {
+            path: "test".into(),
+            generation: 1,
+            at: std::time::Instant::now(),
+            row: row.clone(),
+        },
+    );
+    woken.try_recv().unwrap();
+    assert_eq!(rx.try_recv().unwrap().row, row);
+}
+
 impl Drop for Reports {
     fn drop(&mut self) {
         if let Some(sender) = self.sender.take() {
@@ -307,63 +368,5 @@ impl Drop for Reports {
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
-    }
-}
-#[cfg(test)]
-mod ordering {
-    use super::*;
-    use crate::model::BatteryValue;
-    use std::time::Instant;
-
-    fn sample(n: u8) -> Reading {
-        Reading {
-            device_key: "usb:test:device".into(),
-            name: "fixture".into(),
-            identity: String::new(),
-            value: Some(BatteryValue::Percent(n)),
-            last_known: None,
-            detail: String::new(),
-        }
-    }
-
-    #[test]
-    fn queued_removal_can_still_return_old_report() {
-        let (tx, rx) = mpsc::channel();
-        let mut reports = Reports::default();
-        reports.sender = Some(tx);
-        reports
-            .values
-            .lock()
-            .unwrap()
-            .insert("removed".into(), sample(80));
-        reports.sync(&[]).unwrap();
-        // Hold the listener at recv until the scanner has read its snapshot.
-        assert_eq!(reports.readings(), [sample(80)]);
-        assert!(rx.recv().unwrap().unwrap().is_empty());
-    }
-
-    #[test]
-    fn snapshot_message_can_follow_a_newer_notification() {
-        let mut reports = Reports::default();
-        let (tx, rx) = mpsc::channel();
-        let old = Instant::now();
-        let new = old + Duration::from_millis(1);
-        let events = tx.clone();
-        reports.set_notify(move |row| events.send((new, vec![row])).unwrap());
-        reports
-            .values
-            .lock()
-            .unwrap()
-            .insert("path".into(), sample(80));
-        let snapshot = reports.readings();
-        reports
-            .values
-            .lock()
-            .unwrap()
-            .insert("path".into(), sample(79));
-        reports.notify.as_ref().unwrap()(sample(79));
-        tx.send((old, snapshot)).unwrap();
-        assert_eq!(rx.recv().unwrap(), (new, vec![sample(79)]));
-        assert_eq!(rx.recv().unwrap(), (old, vec![sample(80)]));
     }
 }
