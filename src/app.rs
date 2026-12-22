@@ -1,4 +1,8 @@
 //! Native message-driven tray and lazily-created borderless panel, in one process.
+mod actions;
+mod lifecycle;
+mod widget;
+pub use lifecycle::run;
 mod refresh;
 mod worker;
 use crate::{
@@ -67,19 +71,7 @@ struct App {
     readings: Vec<Reading>,
     cfg: Config,
     renderer: Renderer,
-    widget_renderer: WidgetRenderer,
-    widget: HWND,
-    widget_parent: HWND,
-    widget_key: u32,
-    tracker: Option<taskbar::Tracker>,
-    layout_busy: bool,
-    layout_again: bool,
-    layout_retry_pending: bool,
-    layout_failures: u8,
-    layout_intentionally_hidden: bool,
-    alignment: taskbar::Alignment,
-    widget_dpi: u32,
-    layout_status: String,
+    widget: widget::WidgetState,
     refresh_state: RefreshState,
     last: Option<Instant>,
     startup: bool,
@@ -90,293 +82,6 @@ struct App {
     tray: Option<tray::TrayIcon>,
 }
 impl App {
-    fn layout_failed(&mut self) {
-        self.alignment.reset();
-        // SAFETY: the host and this one-shot alignment timer belong to the UI thread.
-        unsafe { KillTimer(self.host, 7) };
-        if !self.layout_retry_pending {
-            // Allow native discovery and UIA refinement to finish the same attempt.
-            // Repeated window events must not postpone the retry deadline.
-            // SAFETY: this UI thread owns the live host and its retry timer.
-            unsafe { SetTimer(self.host, 4, 3000, None) };
-            self.layout_retry_pending = true;
-        }
-        self.invalidate();
-    }
-    fn request_layout(&mut self) {
-        if self.layout_busy {
-            self.layout_again = true;
-            return;
-        }
-        if !self.layout_busy
-            && let Some(tracker) = &self.tracker
-        {
-            self.layout_busy = true;
-            tracker.request();
-        }
-    }
-    fn destroy_widget(&mut self) {
-        self.alignment.reset();
-        // SAFETY: handle is owned by this UI thread. Explorer may already have
-        // destroyed the child, so validate it before any destruction attempt.
-        unsafe {
-            if !self.widget.is_null() && IsWindow(self.widget) != 0 {
-                DestroyWindow(self.widget);
-            }
-        }
-        self.widget = ptr::null_mut();
-    }
-    fn invalidate_widget(&self) {
-        // SAFETY: invalidation only; no pointer payload and no borrowed buffers.
-        unsafe {
-            if !self.widget.is_null() {
-                InvalidateRect(self.widget, ptr::null(), 0);
-            }
-        }
-    }
-    fn apply_layout(&mut self) {
-        let layout = self
-            .tracker
-            .as_ref()
-            .and_then(|t| t.results.try_recv().ok());
-        let Some(layout) = layout else {
-            return;
-        };
-        if !self
-            .tracker
-            .as_ref()
-            .is_some_and(|t| t.is_current(layout.generation))
-        {
-            return;
-        }
-        self.layout_busy = false;
-        if self.layout_again {
-            self.layout_again = false;
-            self.request_layout();
-        }
-        self.layout_intentionally_hidden = layout.intentionally_hidden;
-        if self.layout_intentionally_hidden {
-            self.layout_failures = 0;
-        }
-        let status_changed = self.layout_status != layout.reason;
-        self.layout_status = layout.reason;
-        let dpi_changed = self.widget_dpi != layout.dpi;
-        self.widget_dpi = layout.dpi;
-        // SAFETY: all HWND/GDI mutations run on the owning UI thread. Like
-        // LiteMonitor, attach the non-activating window to Explorer and preserve
-        // its style bits when converting WS_POPUP to WS_CHILD.
-        unsafe {
-            let parent = layout.parent as HWND;
-            let mut bar = RECT::default();
-            let mut occupied = layout.occupied;
-            if !parent.is_null() && !self.layout_intentionally_hidden {
-                match taskbar::current_occupied(parent) {
-                    Ok((bounds, live)) => {
-                        bar = bounds;
-                        occupied.extend(live);
-                    }
-                    Err(error) => {
-                        self.layout_status = error.to_string();
-                        self.layout_failed();
-                        return;
-                    }
-                }
-            }
-            let mut current = RECT::default();
-            let current_slot = if !dpi_changed
-                && self.widget_parent == parent
-                && IsWindow(self.widget) != 0
-                && IsWindowVisible(self.widget) != 0
-                && GetWindowRect(self.widget, &mut current) != 0
-            {
-                Some(current)
-            } else {
-                None
-            };
-            let mut desired = layout.rect.filter(|_| !parent.is_null());
-            if desired.is_none()
-                && layout.provisional
-                && let Some(current) = current_slot.filter(|r| taskbar::is_free(r, &bar, &occupied))
-            {
-                // Keep an already verified slot while UIA refines conservative native bounds.
-                desired = Some(RECT {
-                    left: current.left - bar.left,
-                    right: current.right - bar.left,
-                    top: current.top - bar.top,
-                    bottom: current.bottom - bar.top,
-                });
-            }
-            let mut placement = desired.and_then(|r| {
-                taskbar::stable_placement(
-                    &bar,
-                    r,
-                    current_slot,
-                    &occupied,
-                    scale(150, self.widget_dpi),
-                )
-            });
-            if let (Some(r), Some(current)) = (placement, current_slot) {
-                let kept = r.left + bar.left == current.left && r.right + bar.left == current.right;
-                if !kept || taskbar::popup_active(parent) {
-                    self.alignment.reset();
-                    KillTimer(self.host, 7);
-                } else if !layout.provisional {
-                    let anchored = RECT {
-                        top: r.top + bar.top,
-                        bottom: r.bottom + bar.top,
-                        ..current
-                    };
-                    if let Some(target) = taskbar::right_aligned(&bar, anchored, &occupied) {
-                        if target.left == r.left && target.right == r.right {
-                            self.alignment.reset();
-                            KillTimer(self.host, 7);
-                        } else {
-                            let delay = self.alignment.delay(
-                                taskbar::Span {
-                                    left: target.left,
-                                    right: target.right,
-                                },
-                                Instant::now(),
-                            );
-                            if delay == 0 {
-                                placement = Some(RECT {
-                                    left: target.left,
-                                    right: target.right,
-                                    ..r
-                                });
-                                self.alignment.reset();
-                                KillTimer(self.host, 7);
-                            } else {
-                                // One recheck after the remaining quiet period; no render loop.
-                                SetTimer(self.host, 7, delay, None);
-                            }
-                        }
-                    }
-                }
-            } else {
-                self.alignment.reset();
-                KillTimer(self.host, 7);
-            }
-            let Some(r) = placement else {
-                if !self.widget.is_null() && IsWindowVisible(self.widget) != 0 {
-                    ShowWindow(self.widget, SW_HIDE);
-                }
-                self.layout_failed();
-                return;
-            };
-            let mut created = false;
-            if IsWindow(self.widget) == 0 || self.widget_parent != parent {
-                self.destroy_widget();
-                self.widget = CreateWindowExW(
-                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
-                    wide(taskbar::WIDGET_CLASS).as_ptr(),
-                    wide("BatterySentry Taskbar 0.2.3").as_ptr(),
-                    WS_POPUP,
-                    0,
-                    0,
-                    1,
-                    1,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    GetModuleHandleW(ptr::null()),
-                    self.context.cast(),
-                );
-                if self.widget.is_null() {
-                    self.layout_status = error("Create taskbar display").to_string();
-                    self.layout_failed();
-                    return;
-                }
-                let style = GetWindowLongPtrW(self.widget, GWL_STYLE) as u32;
-                SetWindowLongPtrW(
-                    self.widget,
-                    GWL_STYLE,
-                    ((style & !WS_POPUP) | WS_CHILD | WS_CLIPSIBLINGS) as isize,
-                );
-                SetParent(self.widget, parent);
-                if GetParent(self.widget) != parent {
-                    // Preserve a usable non-activating fallback if Windows blocks
-                    // cross-process parenting (e.g. mixed integrity/DPI contexts).
-                    SetWindowLongPtrW(self.widget, GWL_STYLE, style as isize);
-                }
-                if std::env::var_os("BATTERYSENTRY_LAYOUT_DEBUG").is_some() {
-                    eprintln!("attached={}", GetParent(self.widget) == parent);
-                }
-                self.widget_parent = parent;
-                created = true;
-            }
-            let key = taskbar_key();
-            let theme_changed = key != self.widget_key;
-            if created || theme_changed {
-                if SetLayeredWindowAttributes(self.widget, key, 255, LWA_COLORKEY) == 0 {
-                    self.layout_status = error("Set taskbar display transparency").to_string();
-                    self.destroy_widget();
-                    self.layout_failed();
-                    return;
-                }
-                self.widget_key = key;
-            }
-            let child = GetParent(self.widget) == parent
-                && GetWindowLongPtrW(self.widget, GWL_STYLE) as u32 & WS_CHILD != 0;
-            let desired = RECT {
-                left: r.left + bar.left,
-                top: r.top + bar.top,
-                right: r.right + bar.left,
-                bottom: r.bottom + bar.top,
-            };
-            let mut current = RECT::default();
-            GetWindowRect(self.widget, &mut current);
-            let moved = (current.left, current.top, current.right, current.bottom)
-                != (desired.left, desired.top, desired.right, desired.bottom);
-            let hidden = IsWindowVisible(self.widget) == 0;
-            let covered = child && taskbar::occluded_by_sibling(self.widget, parent);
-            let position_changed = created || moved || hidden;
-            if (created || moved || hidden || covered)
-                && SetWindowPos(
-                    self.widget,
-                    if child { HWND_TOP } else { HWND_TOPMOST },
-                    if child { r.left } else { desired.left },
-                    if child { r.top } else { desired.top },
-                    r.right - r.left,
-                    r.bottom - r.top,
-                    SWP_NOACTIVATE
-                        | if position_changed {
-                            0
-                        } else {
-                            SWP_NOMOVE | SWP_NOSIZE
-                        },
-                ) == 0
-            {
-                self.layout_status = error("Position taskbar display").to_string();
-                self.destroy_widget();
-                self.layout_failed();
-                return;
-            }
-            if IsWindowVisible(self.widget) == 0 {
-                ShowWindow(self.widget, SW_SHOWNOACTIVATE);
-            }
-            KillTimer(self.host, 4);
-            self.layout_retry_pending = false;
-            self.layout_failures = 0;
-            if created || moved || dpi_changed || theme_changed {
-                self.invalidate_widget();
-            }
-            if status_changed {
-                self.invalidate();
-            }
-        }
-    }
-    fn paint_widget(&mut self, hwnd: HWND) {
-        let readings = &self.readings;
-        let theme = if light_taskbar() {
-            Theme::LIGHT
-        } else {
-            Theme::DARK
-        };
-        let key = taskbar_key();
-        let _ = self.widget_renderer.paint(hwnd, self.widget_dpi, |c| {
-            ui::widget::paint_widget(c, readings, theme, key);
-        });
-    }
     fn new() -> Self {
         let cfg = Config::load();
         let startup = startup::enabled();
@@ -391,19 +96,7 @@ impl App {
             readings: Vec::new(),
             cfg,
             renderer: Renderer::default(),
-            widget_renderer: WidgetRenderer::default(),
-            widget: ptr::null_mut(),
-            widget_parent: ptr::null_mut(),
-            widget_key: 0,
-            tracker: None,
-            layout_busy: false,
-            layout_again: false,
-            layout_retry_pending: false,
-            layout_failures: 0,
-            layout_intentionally_hidden: false,
-            alignment: taskbar::Alignment::default(),
-            widget_dpi: 96,
-            layout_status: "Waiting for taskbar".into(),
+            widget: widget::WidgetState::default(),
             refresh_state: RefreshState::default(),
             last: None,
             startup,
@@ -671,228 +364,6 @@ impl App {
             self.invalidate();
         }
     }
-    fn activate_control(&mut self, control: Control) {
-        match control {
-            Control::Close => self.hide_panel(),
-            Control::Minimize => {
-                // SAFETY: live panel HWND; minimizing does not stop the worker.
-                unsafe {
-                    ShowWindow(self.panel, SW_MINIMIZE);
-                }
-            }
-            Control::Startup => {
-                if let Err(e) = startup::set_enabled(!self.startup) {
-                    show_error(&e.to_string());
-                }
-                self.startup = startup::enabled();
-                self.animate();
-            }
-            Control::Tray => {
-                let next = Config {
-                    show_tray_icon: !self.cfg.show_tray_icon,
-                    ..self.cfg
-                };
-                let Some(tray) = self.tray.as_mut() else {
-                    return;
-                };
-                if next.show_tray_icon {
-                    if let Err(e) = tray.show() {
-                        show_error(&e.to_string());
-                        return;
-                    }
-                } else {
-                    tray.hide();
-                }
-                if let Err(e) = next.save() {
-                    if self.cfg.show_tray_icon {
-                        let _ = tray.show();
-                    } else {
-                        tray.hide();
-                    }
-                    show_error(&e.to_string());
-                    return;
-                }
-                self.cfg = next;
-                self.ui.tray_target = next.show_tray_icon;
-                self.animate();
-            }
-            Control::Option(index) => {
-                if let Some(interval) = INTERVALS.get(index) {
-                    let next = Config {
-                        interval: *interval,
-                        ..self.cfg
-                    };
-                    if let Err(e) = next.save() {
-                        show_error(&e.to_string());
-                        return;
-                    }
-                    self.cfg = next;
-                    // SAFETY: replaces the existing host refresh timer.
-                    unsafe {
-                        SetTimer(self.host, 1, *interval * 1000, None);
-                    }
-
-                    self.ui.focused = Some(Control::Option(index));
-                }
-            }
-            Control::Refresh => {
-                if !self.refresh_state.busy() {
-                    self.refresh();
-                }
-            }
-            Control::Exit => {
-                self.save_panel_size();
-                // SAFETY: asynchronous exit message, with no pointer payload.
-                unsafe {
-                    PostMessageW(self.host, WM_EXIT, 0, 0);
-                }
-            }
-            Control::Settings => self.show_page(Page::Settings),
-            Control::Back => self.show_page(Page::Devices),
-            Control::Scrollbar => {}
-        }
-        self.invalidate();
-    }
-    fn sync_tray(&mut self) {
-        if let Some(icon) = &mut self.tray {
-            if self.cfg.show_tray_icon {
-                if let Err(e) = icon.show() {
-                    self.scan_error = e.to_string();
-                }
-            } else {
-                icon.hide();
-            }
-        }
-    }
-    fn pointer_move(&mut self, x: i32, y: i32) {
-        self.ui.drag_scrollbar(y, self.readings.len());
-        if self.ui.drag_offset.is_some() {
-            self.invalidate();
-        }
-        let hovered = self.ui.hit(x, y, self.readings.len());
-        if self.ui.hovered != hovered {
-            self.ui.hovered = hovered;
-            self.animate();
-        }
-        // SAFETY: request a leave notification for this live panel window.
-        unsafe {
-            let mut track = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: self.panel,
-                dwHoverTime: 0,
-            };
-            TrackMouseEvent(&mut track);
-        }
-    }
-    fn pointer_down(&mut self, x: i32, y: i32) {
-        let control = self.ui.hit(x, y, self.readings.len());
-        self.ui.pressed = control;
-        self.ui.focused = control;
-        if control == Some(Control::Scrollbar)
-            && let Some(thumb) = self.ui.thumb(self.readings.len())
-        {
-            if thumb.contains(x, y) {
-                self.ui.drag_offset = Some(y - thumb.y);
-            } else {
-                let step = if y < thumb.y {
-                    -self.ui.list_height()
-                } else {
-                    self.ui.list_height()
-                };
-                self.ui
-                    .set_scroll(self.ui.scroll_offset() + step, self.readings.len());
-            }
-        }
-        // SAFETY: capture pairs with release on button-up/cancel.
-        unsafe {
-            if control.is_some() {
-                SetCapture(self.panel);
-            }
-        }
-        self.invalidate();
-    }
-    fn pointer_up(&mut self, x: i32, y: i32) {
-        let pressed = self.ui.pressed.take();
-        self.ui.drag_offset = None;
-        // SAFETY: release after taking interaction state, safe during message re-entry.
-        unsafe {
-            ReleaseCapture();
-        }
-        if let Some(control) = pressed
-            && self.ui.hit(x, y, self.readings.len()) == Some(control)
-        {
-            self.activate_control(control);
-        }
-        self.invalidate();
-    }
-    fn key(&mut self, key: usize) {
-        match key as u16 {
-            VK_ESCAPE => {
-                if self.ui.page == Page::Settings {
-                    self.show_page(Page::Devices);
-                    self.invalidate();
-                } else {
-                    self.hide_panel();
-                }
-            }
-            VK_TAB => {
-                let controls = self.ui.controls();
-                let current = controls.iter().position(|c| Some(*c) == self.ui.focused);
-                // SAFETY: reads current modifier state, no pointer arguments.
-                let backwards = unsafe { GetKeyState(VK_SHIFT as i32) < 0 };
-                let next = current.map_or(if backwards { controls.len() - 1 } else { 0 }, |i| {
-                    if backwards {
-                        (i + controls.len() - 1) % controls.len()
-                    } else {
-                        (i + 1) % controls.len()
-                    }
-                });
-                let control = controls[next];
-                self.ui.focused = Some(control);
-                self.ui.ensure_visible(control, self.readings.len());
-                self.invalidate();
-            }
-            VK_RETURN | VK_SPACE => {
-                if let Some(control) = self.ui.focused {
-                    self.activate_control(control);
-                }
-            }
-            VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT
-                if self.ui.page == Page::Settings
-                    && matches!(self.ui.focused, Some(Control::Option(_))) =>
-            {
-                let Some(Control::Option(index)) = self.ui.focused else {
-                    return;
-                };
-                let step = match key as u16 {
-                    VK_UP => -3,
-                    VK_DOWN => 3,
-                    VK_LEFT => -1,
-                    _ => 1,
-                };
-                let control = Control::Option((index as i32 + step).rem_euclid(6) as usize);
-                self.ui.focused = Some(control);
-                self.ui.ensure_visible(control, self.readings.len());
-                self.invalidate();
-            }
-            VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_HOME | VK_END => {
-                let offset = self.ui.scroll_offset();
-                let next = match key as u16 {
-                    VK_UP => offset - 48,
-                    VK_DOWN => offset + 48,
-                    VK_PRIOR => offset - self.ui.list_height(),
-                    VK_NEXT => offset + self.ui.list_height(),
-                    VK_HOME => 0,
-                    _ => self.ui.max_scroll(self.readings.len()),
-                };
-                self.ui.set_scroll(next, self.readings.len());
-                self.invalidate();
-            }
-            82 => self.refresh(),
-            _ => {}
-        }
-    }
     fn paint(&mut self, hwnd: HWND) {
         let view = ui::View {
             ui: &self.ui,
@@ -901,7 +372,7 @@ impl App {
             busy: self.refresh_state.busy(),
             last: self.last,
             scan_error: &self.scan_error,
-            layout_status: &self.layout_status,
+            layout_status: &self.widget.status,
         };
         let _ = self.renderer.paint(hwnd, self.dpi, |c| view.paint(c));
     }
@@ -1030,9 +501,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 app.save_panel_size();
                 return 0;
             }
-            WM_MOUSEACTIVATE if hwnd == app.widget => return MA_NOACTIVATE as isize,
+            WM_MOUSEACTIVATE if hwnd == app.widget.window => return MA_NOACTIVATE as isize,
             WM_ERASEBKGND => return 1,
-            WM_PAINT if hwnd == app.widget => {
+            WM_PAINT if hwnd == app.widget.window => {
                 app.paint_widget(hwnd);
                 return 0;
             }
@@ -1044,15 +515,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 app.hide_panel();
                 return 0;
             }
-            WM_LBUTTONUP if hwnd == app.widget => {
+            WM_LBUTTONUP if hwnd == app.widget.window => {
                 app.refresh();
                 return 0;
             }
-            WM_RBUTTONUP if hwnd == app.widget => {
+            WM_RBUTTONUP if hwnd == app.widget.window => {
                 app.open_panel();
                 return 0;
             }
-            WM_LBUTTONDBLCLK if hwnd == app.widget => {
+            WM_LBUTTONDBLCLK if hwnd == app.widget.window => {
                 app.open_panel();
                 return 0;
             }
@@ -1103,7 +574,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 app.invalidate();
                 return 0;
             }
-            WM_DPICHANGED if hwnd == app.widget => {
+            WM_DPICHANGED if hwnd == app.widget.window => {
                 app.request_layout();
                 return 0;
             }
@@ -1128,7 +599,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return 0;
             }
             taskbar::WM_LAYOUT_DIRTY => {
-                app.alignment.reset();
+                app.widget.alignment.reset();
                 KillTimer(app.host, 7);
                 SetTimer(app.host, 3, 250, None);
                 return 0;
@@ -1159,11 +630,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_TIMER if hwnd == app.host && wp == 4 => {
                 KillTimer(hwnd, 4);
-                if app.layout_retry_pending {
-                    app.layout_retry_pending = false;
-                    if !app.layout_intentionally_hidden && app.layout_failures < 3 {
-                        app.layout_failures += 1;
-                        if app.layout_failures == 3 {
+                if app.widget.retry_pending {
+                    app.widget.retry_pending = false;
+                    if !app.widget.intentionally_hidden && app.widget.failures < 3 {
+                        app.widget.failures += 1;
+                        if app.widget.failures == 3 {
                             app.open_panel();
                         }
                     }
@@ -1249,164 +720,5 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         drop(app);
         DefWindowProcW(hwnd, msg, wp, lp)
-    }
-}
-
-pub fn run(args: &[String]) -> io::Result<()> {
-    // SAFETY: the App Box is kept alive until all windows are destroyed and the
-    // reader thread has stopped. Native classes and handles belong to this thread.
-    unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let instance_name = desktop_instance_name()?;
-        let mutex = Handle::new(CreateMutexW(ptr::null(), 0, wide(&instance_name).as_ptr()))?;
-        let existing = GetLastError() == ERROR_ALREADY_EXISTS;
-        let quit = args.iter().any(|a| a == "--quit");
-        if existing || quit {
-            let mut host = FindWindowW(wide(CLASS).as_ptr(), wide(&instance_name).as_ptr());
-            if existing && host.is_null() {
-                for _ in 0..40 {
-                    thread::sleep(Duration::from_millis(50));
-                    host = FindWindowW(wide(CLASS).as_ptr(), wide(&instance_name).as_ptr());
-                    if !host.is_null() {
-                        break;
-                    }
-                }
-            }
-            if !host.is_null() && (quit || !args.iter().any(|a| a == "--background")) {
-                if !quit {
-                    let mut process_id = 0;
-                    GetWindowThreadProcessId(host, &mut process_id);
-                    AllowSetForegroundWindow(process_id);
-                }
-                if PostMessageW(host, if quit { WM_EXIT } else { WM_OPEN }, 0, 0) == 0 {
-                    return Err(error("Notify running BatterySentry instance"));
-                }
-            } else if existing && !quit && !args.iter().any(|a| a == "--background") {
-                return Err(io::Error::other(
-                    "The running BatterySentry window is not available on this desktop",
-                ));
-            }
-            return Ok(());
-        }
-        let hinst = GetModuleHandleW(ptr::null());
-        for class in [CLASS, PANEL_CLASS, taskbar::WIDGET_CLASS] {
-            let class_name = wide(class);
-            let wc = WNDCLASSEXW {
-                cbSize: size_of::<WNDCLASSEXW>() as u32,
-                style: CS_DBLCLKS,
-                lpfnWndProc: Some(procedure),
-                hInstance: hinst,
-                hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
-                hIcon: LoadIconW(hinst, ptr::without_provenance::<u16>(1)),
-                hIconSm: LoadIconW(hinst, ptr::without_provenance::<u16>(1)),
-                lpszClassName: class_name.as_ptr(),
-                ..Default::default()
-            };
-            if RegisterClassExW(&wc) == 0 {
-                return Err(error("Register window class"));
-            }
-        }
-        let app = Box::new(RefCell::new(App::new()));
-        app.borrow_mut().context = &*app;
-        app.borrow_mut().taskbar = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
-        let host = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
-            wide(CLASS).as_ptr(),
-            wide(&instance_name).as_ptr(),
-            0,
-            0,
-            0,
-            0,
-            0,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            hinst,
-            (&*app as *const RefCell<App>).cast(),
-        );
-        if host.is_null() {
-            return Err(error("Create tray host"));
-        }
-        let mut state = app.borrow_mut();
-        state.host = host;
-        match Worker::new(host) {
-            Ok(worker) => state.worker = Some(worker),
-            Err(e) => {
-                DestroyWindow(host);
-                return Err(e);
-            }
-        }
-        state.tracker = Some(taskbar::Tracker::new(host)?);
-        state.request_layout();
-        if SetTimer(host, 1, state.cfg.interval * 1000, None) == 0 {
-            state.destroy_widget();
-            DestroyWindow(host);
-            return Err(error("Start refresh timer"));
-        }
-        state.tray = Some(tray::TrayIcon::new(host));
-        state.sync_tray();
-        state.refresh();
-        if !args.iter().any(|a| a == "--background") {
-            state.open_panel();
-        }
-        drop(state);
-        let mut msg = MSG::default();
-        let result = loop {
-            match GetMessageW(&mut msg, ptr::null_mut(), 0, 0) {
-                -1 => break Err(error("Windows message loop")),
-                0 => break Ok(()),
-                _ => {
-                    TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-            }
-        };
-        let mut state = app.borrow_mut();
-        state.tray.take();
-        state.destroy_widget();
-        state.renderer.release_target();
-        if IsWindow(state.panel) != 0 {
-            DestroyWindow(state.panel);
-        }
-        if IsWindow(host) != 0 {
-            DestroyWindow(host);
-        }
-        if let Some(tracker) = state.tracker.take() {
-            tracker.shutdown();
-        }
-        // Stop worker before releasing App storage or the singleton mutex.
-        if let Some(worker) = state.worker.take() {
-            worker.shutdown();
-        }
-        drop(state);
-        drop(app);
-        drop(mutex);
-        result
-    }
-}
-
-fn light_taskbar() -> bool {
-    use windows_sys::Win32::System::Registry::*;
-    // SAFETY: read-only registry access into a four-byte DWORD output buffer.
-    unsafe {
-        let mut value = 0u32;
-        let mut len = 4;
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").as_ptr(),
-            wide("SystemUsesLightTheme").as_ptr(),
-            RRF_RT_REG_DWORD,
-            ptr::null_mut(),
-            (&mut value as *mut u32).cast(),
-            &mut len,
-        ) == 0
-            && value != 0
-    }
-}
-
-fn taskbar_key() -> u32 {
-    if light_taskbar() {
-        rgb(210, 210, 211)
-    } else {
-        rgb(40, 40, 41)
     }
 }
