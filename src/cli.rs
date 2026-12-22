@@ -39,7 +39,7 @@ pub(crate) fn handle(args: &[String]) -> bool {
                     );
                 }
             }
-            Err(e) => eprintln!("{e}"),
+            Err(e) => fail(e),
         }
         return true;
     }
@@ -47,10 +47,7 @@ pub(crate) fn handle(args: &[String]) -> bool {
         app::console();
         let readings = match scan::scan() {
             Ok(readings) => readings,
-            Err(e) => {
-                eprintln!("{e}");
-                return true;
-            }
+            Err(e) => fail(e),
         };
         for r in readings {
             println!(
@@ -64,4 +61,9 @@ pub(crate) fn handle(args: &[String]) -> bool {
         return true;
     }
     false
+}
+
+fn fail(error: std::io::Error) -> ! {
+    eprintln!("{error}");
+    std::process::exit(1)
 }
