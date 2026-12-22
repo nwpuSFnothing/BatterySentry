@@ -21,11 +21,8 @@ fn padded(size: usize, prefix: &[u8]) -> Vec<u8> {
     bytes[..prefix.len()].copy_from_slice(prefix);
     bytes
 }
-fn bitmouse(command: u8, destination: u8) -> Vec<u8> {
-    let mut bytes = padded(64, &[8, 0, 0x72, 2, 0, destination, command, 1]);
-    bytes[1] = bytes[2..].iter().copied().fold(0u8, u8::wrapping_add);
-    bytes
-}
+mod bitmouse;
+use bitmouse::bitmouse;
 fn command(i: &Interface, adapter: Adapter) -> (Vec<u8>, Option<Duration>) {
     use Kind::*;
     let feature = |bytes, delay| (bytes, Some(Duration::from_millis(delay)));
@@ -147,16 +144,7 @@ fn decode(adapter: Adapter, i: &Interface, bytes: &[u8]) -> Option<Sample> {
     let n = |index: usize| b.get(index).copied();
     let value = |index, charging| Sample::percent(n(index)?, charging);
     match adapter.kind {
-        BitMouse => {
-            if b.get(..3)? != [8, 0x72, 0] || n(5)? != 7 {
-                return None;
-            }
-            let mv = u16::from_le_bytes([n(8)?, n(9)?]);
-            if n(7)? == 0 && mv < 2000 {
-                return None;
-            }
-            value(7, false)
-        }
+        BitMouse => bitmouse::decode(b),
         Compx => {
             if b.get(..2)? != [8, 4] {
                 return None;
