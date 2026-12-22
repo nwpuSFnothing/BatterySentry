@@ -94,16 +94,14 @@ impl Scanner {
             thread::Builder::new()
                 .name("standard-hid-battery".into())
                 .spawn_scoped(scope, move || {
-                    let interfaces = standard_interfaces.unwrap_or_else(|| {
-                        hid::enumerate_matching(|vid, pid| !crate::receivers::candidate(vid, pid))
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter(|i| {
-                                !i.battery_features.is_empty()
-                                    && !i.path.to_ascii_lowercase().contains("bth")
-                            })
-                            .collect()
-                    });
+                    let interfaces = match standard_interfaces.map_or_else(discover_standard, Ok) {
+                        Ok(interfaces) => interfaces,
+                        Err(error) => {
+                            // Do not cache a failed discovery as an empty descriptor list.
+                            eprintln!("Standard HID discovery failed: {error}");
+                            return;
+                        }
+                    };
                     for i in &interfaces {
                         let reading = crate::receivers::standard_reading(i);
                         let _ = generic.send(Message::Value(reading, Instant::now()));
@@ -180,6 +178,14 @@ impl Scanner {
         self.store.overlay(&mut values, &interfaces, Instant::now());
         Ok(sorted_readings(values))
     }
+}
+
+fn discover_standard() -> io::Result<Vec<Interface>> {
+    let mut interfaces =
+        hid::enumerate_matching(|vid, pid| !crate::receivers::candidate(vid, pid))?;
+    interfaces
+        .retain(|i| !i.battery_features.is_empty() && !i.path.to_ascii_lowercase().contains("bth"));
+    Ok(interfaces)
 }
 
 fn sorted_readings(values: HashMap<DeviceId, Reading>) -> Vec<Reading> {
