@@ -4,6 +4,10 @@
 
 目标：让展示层只依赖公共读数模型，让设备状态只有一个写入者，并能离线验证热插拔与乱序事件。保留单个 Rust 应用、Win32 消息循环、标准库线程和现有依赖。第一批只做 A，不改 UI 外观、设备命令、超时、协议优先级、配置格式或任务栏定位。
 
+## 首批改动范围与复用
+
+`src/drivers.rs` 同时定义读数并调度接收器，导致 `src/receivers/`、`src/controllers.rs` 和 UI 反向依赖驱动。先移动类型并更新引用，不重写 `Reading::value_text`、`src/protocol.rs` 的电量方法或 `ReadingCache::update`。沿用 `src/panel.rs` 与 `src/ui/layout.rs` 的布局计算，抽离共享类型。以 `src/app.rs` 的 `App::refresh`、`App::results` 和 `Worker::new` 为行为基准；从 `src/main.rs` 移出 CLI 分发，继续调用 `hid::enumerate` 和 `drivers::scan`。A08 后停下评审，不自动进入 B–E。
+
 ## A · 首批：建立回归基线并拆开模块依赖
 
 - [ ] A01 基线：在相同 Windows 环境记录工具链、Release 构建大小、测试结果和设备组合；对照现有 15 项测试。记录首次与重复扫描耗时、空闲线程及句柄数；缺少硬件时标为未测，不以仓库旁的 EXE 代替构建产物。
