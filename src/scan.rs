@@ -17,7 +17,6 @@ pub struct Scanner {
     interfaces: Option<(Vec<Interface>, Instant)>,
     reports: crate::receivers::Reports,
     store: store::DeviceStore,
-    previous: HashMap<DeviceId, (Reading, Instant)>,
     xbox_receiver: bool,
     xbox_checked: Option<Instant>,
     standard_interfaces: Option<Vec<Interface>>,
@@ -65,10 +64,17 @@ impl Scanner {
                 thread::Builder::new()
                     .name(format!("query-{}", driver.brand()))
                     .spawn_scoped(scope, move || {
+                        let mut observed = None;
                         let (reading, identity) = scan_interface(driver, iface, cached, now, |r| {
-                            let _ = sender.send(Message::Value(r, Instant::now()));
+                            let at = Instant::now();
+                            observed = Some(at);
+                            let _ = sender.send(Message::Value(r, at));
                         });
-                        let _ = sender.send(Message::Value(reading, Instant::now()));
+                        // Optional name lookup is not a second battery observation.
+                        let _ = sender.send(Message::Value(
+                            reading,
+                            observed.unwrap_or_else(Instant::now),
+                        ));
                         let _ = sender.send(Message::Identity(iface.path.clone(), identity));
                     })?;
             }
@@ -107,8 +113,8 @@ impl Scanner {
             drop(tx);
             for message in rx {
                 match message {
-                    Message::Value(reading, at) => {
-                        if !self.store.active(&reading, at) {
+                    Message::Value(mut reading, at) => {
+                        if !self.store.active(&mut reading, at) {
                             continue;
                         }
                         values.insert(reading.device_key.clone(), reading.clone());
@@ -155,31 +161,7 @@ impl Scanner {
         self.reports.sync(&interfaces)?;
         self.store.retain_connections(&self.reports.paths);
         let mut values = HashMap::new();
-        // Keep only attached receiver histories, and do not renew their age on cache reads.
-        self.previous.retain(|_, (r, at)| {
-            now.saturating_duration_since(*at) <= Duration::from_secs(1800)
-                && interfaces.iter().any(|i| {
-                    r.device_key.as_str() == i.path
-                        || r.device_key
-                            .as_str()
-                            .starts_with(&format!("usb:{}:", crate::receivers::key(i)))
-                })
-        });
-        for (key, (old, _)) in &self.previous {
-            if values.contains_key(key) {
-                continue;
-            }
-            let mut cached = old.clone();
-            cached.last_known = cached.value.or(cached.last_known);
-            cached.value = None;
-            cached.detail = "Cached · waiting for receiver".into();
-            values.insert(key.clone(), cached);
-        }
         self.execute(&interfaces, now, &mut values, &mut publish)?;
-        for reading in values.values().filter(|r| r.value.is_some()) {
-            self.previous
-                .insert(reading.device_key.clone(), (reading.clone(), now));
-        }
         if self
             .xbox_checked
             .is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(60))
@@ -195,7 +177,7 @@ impl Scanner {
         // Only the worker publishes snapshots and deltas. Reports arriving after
         // this drain wake the worker after it has published this snapshot.
         self.pending();
-        self.store.overlay(&mut values);
+        self.store.overlay(&mut values, &interfaces, Instant::now());
         Ok(sorted_readings(values))
     }
 }
@@ -213,10 +195,7 @@ pub fn scan() -> io::Result<Vec<Reading>> {
 #[cfg(test)]
 mod regression {
     use super::*;
-    use crate::{
-        drivers::ReadingCache,
-        model::{BatteryLevel, BatteryValue},
-    };
+    use crate::model::{BatteryLevel, BatteryValue};
 
     fn sample(key: &str, value: Option<BatteryValue>) -> Reading {
         Reading {
@@ -269,17 +248,23 @@ mod regression {
         );
         assert_eq!(rows.len(), 2);
         let start = Instant::now();
-        let mut cache = ReadingCache::default();
-        cache.apply(&mut rows, start);
+        let mut cache = store::DeviceStore::default();
+        for row in &mut rows {
+            cache.active(row, start);
+        }
         for row in &mut rows {
             row.value = None;
         }
         for seconds in [60, 1800] {
-            cache.apply(&mut rows, start + Duration::from_secs(seconds));
+            for row in &mut rows {
+                cache.active(row, start + Duration::from_secs(seconds));
+            }
             assert_eq!(rows[0].value_text(), "~84%");
             assert_eq!(rows[1].value_text(), "~21%");
         }
-        cache.apply(&mut rows, start + Duration::from_secs(1801));
+        for row in &mut rows {
+            cache.active(row, start + Duration::from_secs(1801));
+        }
         assert!(rows.iter().all(|row| row.value_text() == "--"));
     }
 }

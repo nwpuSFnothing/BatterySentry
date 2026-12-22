@@ -1,11 +1,10 @@
 //! Validated receiver protocols. Names are resolved independently from battery reads.
 use crate::{
     hid::{Interface, Transport},
-    model::{BatteryValue, DeviceId, Reading},
+    model::{BatteryValue, Reading},
     protocol::{self, AtkIdentity},
 };
 use std::{
-    collections::HashMap,
     io, thread,
     time::{Duration, Instant},
 };
@@ -171,7 +170,7 @@ pub(crate) fn scan_interface(
     iface: &Interface,
     cached: Option<&CachedIdentity>,
     now: Instant,
-    publish: impl Fn(Reading),
+    publish: impl FnOnce(Reading),
 ) -> (Reading, Option<CachedIdentity>) {
     let mut identity_cache = cached.cloned();
     let mut reading = Reading {
@@ -233,39 +232,11 @@ pub(crate) fn scan_interface(
     (reading, identity_cache)
 }
 
-#[derive(Debug, Default)]
-pub struct ReadingCache(HashMap<DeviceId, (BatteryValue, Instant)>);
-impl ReadingCache {
-    pub fn apply(&mut self, readings: &mut [Reading], now: Instant) {
-        self.0
-            .retain(|key, _| readings.iter().any(|r| &r.device_key == key));
-        for reading in readings {
-            self.update(reading, now);
-        }
-    }
-    pub fn update(&mut self, reading: &mut Reading, now: Instant) {
-        if let Some(value) = reading.value {
-            self.0.insert(reading.device_key.clone(), (value, now));
-            reading.last_known = None;
-        } else if let Some(&(value, time)) = self.0.get(&reading.device_key) {
-            let age = now.saturating_duration_since(time);
-            reading.last_known = if age <= Duration::from_secs(1800) {
-                Some(value)
-            } else {
-                None
-            };
-            if reading.last_known.is_some() {
-                reading.detail = format!("Cached · last read {}s ago", age.as_secs());
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn unknown_identity_is_generic_and_cache_isolated() {
+    fn unknown_identity_is_generic() {
         assert_eq!(
             atk_model(AtkIdentity {
                 company: 2,
@@ -294,24 +265,5 @@ mod tests {
             }),
             None
         );
-        let now = Instant::now();
-        let mut cache = ReadingCache::default();
-        let mut readings = vec![Reading {
-            device_key: "a".into(),
-            last_known: None,
-            name: "ATK Device".into(),
-            identity: String::new(),
-            value: Some(BatteryValue::Percent(83)),
-            detail: String::new(),
-        }];
-        cache.apply(&mut readings, now);
-        readings[0].value = None;
-        cache.apply(&mut readings, now + Duration::from_secs(60));
-        assert_eq!(readings[0].value_text(), "~83%");
-        cache.apply(&mut readings, now + Duration::from_secs(1801));
-        assert_eq!(readings[0].value_text(), "--");
-        readings[0].device_key = "b".into();
-        cache.apply(&mut readings, now + Duration::from_secs(60));
-        assert_eq!(readings[0].value_text(), "--");
     }
 }

@@ -1,10 +1,9 @@
 use super::{WM_RESULTS, refresh::Request};
-use crate::{drivers, model::Reading};
+use crate::model::Reading;
 use std::{
     io,
     sync::mpsc::{self, Receiver, Sender},
     thread::{self, JoinHandle},
-    time::Instant,
 };
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::PostMessageW};
 
@@ -31,7 +30,6 @@ impl Worker {
         let join = thread::Builder::new()
             .name("battery-reader".into())
             .spawn(move || {
-                let mut cache = drivers::ReadingCache::default();
                 let mut scanner = crate::scan::Scanner::default();
                 scanner.set_notify(move || {
                     let _ = wake.send(Work::Reports);
@@ -62,18 +60,10 @@ impl Worker {
                         Work::Scan(Request::Rescan) => scanner.invalidate_identities(),
                         Work::Scan(Request::Refresh) => {}
                     }
-                    let values = scanner
-                        .scan_with(|mut value| {
-                            cache.update(&mut value, Instant::now());
-                            publish(value);
-                        })
-                        .map(|mut values| {
-                            cache.apply(&mut values, Instant::now());
-                            ScanResult {
-                                values,
-                                complete: true,
-                            }
-                        });
+                    let values = scanner.scan_with(publish).map(|values| ScanResult {
+                        values,
+                        complete: true,
+                    });
                     if tx.send(values).is_err() {
                         break;
                     }

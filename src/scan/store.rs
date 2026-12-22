@@ -2,13 +2,17 @@ use crate::{
     model::{DeviceId, Reading},
     receivers::Report,
 };
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+const TTL: Duration = Duration::from_secs(1800);
 
 /// Owned by the scanner. Neither the HID reader nor the window writes this state.
 #[derive(Debug, Default)]
 pub(super) struct DeviceStore {
     passive: HashMap<DeviceId, Report>,
-    active_at: HashMap<DeviceId, Instant>,
+    history: HashMap<DeviceId, (Reading, Instant)>,
 }
 impl DeviceStore {
     pub fn retain_connections(&mut self, paths: &HashMap<String, u64>) {
@@ -19,15 +23,16 @@ impl DeviceStore {
         let id = &report.row.device_key;
         if paths.get(&report.path) != Some(&report.generation)
             || self.passive.get(id).is_some_and(|r| r.at > report.at)
-            || self.active_at.get(id).is_some_and(|at| *at > report.at)
+            || self.history.get(id).is_some_and(|(_, at)| *at > report.at)
         {
             return None;
         }
         let row = report.row.clone();
+        self.history.remove(id);
         self.passive.insert(id.clone(), report);
         Some(row)
     }
-    pub fn active(&mut self, row: &Reading, at: Instant) -> bool {
+    pub fn active(&mut self, row: &mut Reading, at: Instant) -> bool {
         let id = &row.device_key;
         if self
             .passive
@@ -37,13 +42,52 @@ impl DeviceStore {
             return false;
         }
         if row.value.is_some() {
-            self.active_at.insert(id.clone(), at);
+            row.last_known = None;
+            self.history.insert(id.clone(), (row.clone(), at));
             self.passive.remove(id);
+        } else if let Some((last, observed)) = self.history.get(id) {
+            let age = at.saturating_duration_since(*observed);
+            row.last_known = last.value.filter(|_| age <= TTL);
+            if row.last_known.is_some() {
+                row.detail = format!("Cached · last read {}s ago", age.as_secs());
+            }
         }
         true
     }
-    pub fn overlay(&mut self, values: &mut HashMap<DeviceId, Reading>) {
-        self.active_at.retain(|id, _| values.contains_key(id));
+    pub fn overlay(
+        &mut self,
+        values: &mut HashMap<DeviceId, Reading>,
+        interfaces: &[crate::hid::Interface],
+        now: Instant,
+    ) {
+        self.history.retain(|id, (old, at)| {
+            let age = now.saturating_duration_since(*at);
+            if age > TTL {
+                if let Some(row) = values.get_mut(id)
+                    && row.value.is_none()
+                {
+                    row.last_known = None;
+                    row.detail = "No current reading".into();
+                }
+                return false;
+            }
+            if values.contains_key(id) {
+                return true;
+            }
+            if !interfaces.iter().any(|i| {
+                id.as_str() == i.path
+                    || id
+                        .as_str()
+                        .starts_with(&format!("usb:{}:", crate::receivers::key(i)))
+            }) {
+                return false;
+            }
+            let mut cached = old.clone();
+            cached.last_known = cached.value.take();
+            cached.detail = format!("Cached · last read {}s ago", age.as_secs());
+            values.insert(id.clone(), cached);
+            true
+        });
         for (id, r) in &self.passive {
             values.insert(id.clone(), r.row.clone());
         }
@@ -67,6 +111,21 @@ mod ordering {
             last_known: None,
             detail: String::new(),
         }
+    }
+    #[test]
+    fn removed_active_history_cannot_leak_to_another_instance_or_reconnect() {
+        let now = Instant::now();
+        let mut store = DeviceStore::default();
+        store.active(&mut sample(83), now);
+        let mut missing = sample(0);
+        missing.value = None;
+        let mut other = missing.clone();
+        other.device_key = "other".into();
+        store.active(&mut other, now);
+        assert_eq!(other.value_text(), "--");
+        store.overlay(&mut HashMap::new(), &[], now);
+        store.active(&mut missing, now);
+        assert_eq!(missing.value_text(), "--");
     }
     fn report(generation: u64, at: Instant, n: u8) -> Report {
         Report {
@@ -100,8 +159,8 @@ mod ordering {
         let mut snapshot = HashMap::from([(sample(80).device_key, sample(80))]);
         assert_eq!(store.accept(&paths, report(1, new, 79)), Some(sample(79)));
         assert!(store.accept(&paths, report(1, old, 80)).is_none());
-        assert!(!store.active(&sample(80), old));
-        store.overlay(&mut snapshot);
+        assert!(!store.active(&mut sample(80), old));
+        store.overlay(&mut snapshot, &[], new);
         assert_eq!(snapshot[&sample(80).device_key], sample(79));
     }
 }
