@@ -70,6 +70,24 @@ fn paint(
         .expect("paint native fixture");
 }
 #[test]
+fn scroll_and_hit_testing_survive_resize() {
+    let mut panel = Panel::new(420, 460, false);
+    panel.wheel(-120, 50);
+    assert_eq!(panel.scroll_offset(), 48);
+    for width in [420, 600] {
+        panel.width = width;
+        let button = panel.bounds(Control::Settings);
+        assert_eq!(
+            panel.hit(button.x + button.w / 2, button.y + button.h / 2, 50),
+            Some(Control::Settings)
+        );
+        assert!(!button.contains(button.x + button.w, button.y));
+    }
+    panel.clamp_scroll(1);
+    assert_eq!(panel.scroll_offset(), 0);
+}
+
+#[test]
 fn native_rendering_lifecycle() {
     // SAFETY: all fixture windows, resources and message operations belong to this test thread.
     unsafe {

@@ -1,5 +1,5 @@
 //! Direct2D/DirectWrite presentation for the opaque panel HWND. All coordinates are DIPs.
-use crate::{panel::Bounds, theme, win::wide};
+use crate::{theme, ui::types::Bounds, win::wide};
 use std::{cell::RefCell, collections::HashMap, io, mem::size_of, ptr};
 use windows::{
     Win32::{

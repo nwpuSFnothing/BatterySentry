@@ -3,10 +3,11 @@ use crate::{
     config::{Config, INTERVALS},
     drivers,
     model::Reading,
-    panel::{self, Control, Page, Panel},
+    panel::{self, Panel},
     startup, taskbar,
     theme::{Theme, rgb},
     tray,
+    ui::types::{Control, Page},
     ui::{self, renderer::Renderer, widget::WidgetRenderer},
     win::{Handle, desktop_instance_name, error, wide},
 };

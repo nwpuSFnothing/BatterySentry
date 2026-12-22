@@ -1,7 +1,7 @@
 //! Direct2D/DirectWrite drawing presented through the color-keyed Explorer child DC.
 pub use super::renderer::WidgetRenderer;
 use super::{devices::reading_status, renderer::Canvas};
-use crate::{model::Reading, panel::Bounds, theme::*};
+use crate::{model::Reading, theme::*, ui::types::Bounds};
 
 /// Only the two visible rows and overflow count contribute to the widget's pixels.
 pub fn content_changed(previous: &[Reading], next: &[Reading]) -> bool {

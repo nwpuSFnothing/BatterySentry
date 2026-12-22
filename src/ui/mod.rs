@@ -4,12 +4,14 @@ pub mod devices;
 pub mod layout;
 pub mod renderer;
 mod settings;
+pub(crate) mod types;
+use types::{Bounds, Control, Page};
 pub mod widget;
 
 use crate::{
     config::{Config, INTERVALS},
     model::{BatteryValue, Reading},
-    panel::{Bounds, Control, Page, Panel},
+    panel::Panel,
     theme::*,
 };
 use components::blend;

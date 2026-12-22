@@ -1,7 +1,7 @@
 //! Logical-pixel geometry and interaction state for the device and settings pages.
 pub use crate::theme::{LIST_TOP, MIN_HEIGHT, MIN_WIDTH, ROW_HEIGHT};
 use crate::theme::{SETTINGS_HEIGHT, SETTINGS_TOP};
-pub use crate::ui::layout::{Bounds, Control, Page};
+use crate::ui::types::{Control, Page};
 use std::time::Instant;
 pub const ANIMATION_TIMER: usize = 5;
 #[derive(Debug)]
