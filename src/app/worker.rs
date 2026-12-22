@@ -30,7 +30,7 @@ impl Worker {
             .name("battery-reader".into())
             .spawn(move || {
                 let mut cache = drivers::ReadingCache::default();
-                let mut scanner = drivers::Scanner::default();
+                let mut scanner = crate::scan::Scanner::default();
                 let events = tx.clone();
                 scanner.set_notify(move |value| {
                     if events

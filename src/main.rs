@@ -9,6 +9,7 @@ mod model;
 mod panel;
 mod protocol;
 mod receivers;
+mod scan;
 mod startup;
 mod taskbar;
 mod theme;

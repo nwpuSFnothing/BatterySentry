@@ -1,4 +1,4 @@
-use crate::{app, drivers, hid};
+use crate::{app, hid, scan};
 
 /// Returns true when a console command consumed the invocation.
 pub(crate) fn handle(args: &[String]) -> bool {
@@ -45,7 +45,7 @@ pub(crate) fn handle(args: &[String]) -> bool {
     }
     if args.iter().any(|a| a == "--once") {
         app::console();
-        let readings = match drivers::scan() {
+        let readings = match scan::scan() {
             Ok(readings) => readings,
             Err(e) => {
                 eprintln!("{e}");
