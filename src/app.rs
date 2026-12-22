@@ -1,4 +1,5 @@
 //! Native message-driven tray and lazily-created borderless panel, in one process.
+mod refresh;
 use crate::{
     config::{Config, INTERVALS},
     drivers,
@@ -11,6 +12,7 @@ use crate::{
     ui::{self, renderer::Renderer, widget::WidgetRenderer},
     win::{Handle, desktop_instance_name, error, wide},
 };
+use refresh::{RefreshState, Request};
 use std::{
     cell::RefCell,
     io,
@@ -59,8 +61,7 @@ pub fn show_error(message: &str) {
 }
 
 enum Work {
-    Refresh,
-    Rescan,
+    Scan(Request),
     Stop,
 }
 struct ScanResult {
@@ -100,8 +101,8 @@ impl Worker {
                 while let Ok(work) = rx.recv() {
                     match work {
                         Work::Stop => break,
-                        Work::Rescan => scanner.invalidate_identities(),
-                        Work::Refresh => {}
+                        Work::Scan(Request::Rescan) => scanner.invalidate_identities(),
+                        Work::Scan(Request::Refresh) => {}
                     }
                     let values = scanner
                         .scan_with(|mut value| {
@@ -175,15 +176,13 @@ struct App {
     alignment: taskbar::Alignment,
     widget_dpi: u32,
     layout_status: String,
-    busy: bool,
+    refresh_state: RefreshState,
     last: Option<Instant>,
     startup: bool,
     taskbar: u32,
     dpi: u32,
     ui: Panel,
     scan_error: String,
-    rescan: bool,
-    refresh_again: bool,
     tray: Option<tray::TrayIcon>,
 }
 impl App {
@@ -501,33 +500,22 @@ impl App {
             alignment: taskbar::Alignment::default(),
             widget_dpi: 96,
             layout_status: "Waiting for taskbar".into(),
-            busy: false,
+            refresh_state: RefreshState::default(),
             last: None,
             startup,
             taskbar: 0,
             dpi: 96,
             ui,
             scan_error: String::new(),
-            rescan: false,
-            refresh_again: false,
             tray: None,
         }
     }
     fn refresh(&mut self) {
-        if self.busy {
-            self.refresh_again |= self.rescan;
-            return;
-        }
-        let command = if self.rescan {
-            Work::Rescan
-        } else {
-            Work::Refresh
-        };
-        if let Some(worker) = &self.worker
-            && worker.commands.send(command).is_ok()
-        {
-            self.rescan = false;
-            self.busy = true;
+        if self.refresh_state.request(|request| {
+            self.worker
+                .as_ref()
+                .is_some_and(|worker| worker.commands.send(Work::Scan(request)).is_ok())
+        }) {
             self.invalidate();
         }
     }
@@ -586,8 +574,8 @@ impl App {
                 }
             }
             self.ui.clamp_scroll(self.readings.len());
+            let follow_up = complete && self.refresh_state.finish();
             if complete {
-                self.busy = false;
                 self.last = Some(Instant::now());
             }
             self.fit_panel();
@@ -595,8 +583,7 @@ impl App {
                 self.invalidate_widget();
             }
             self.invalidate();
-            if complete && self.refresh_again {
-                self.refresh_again = false;
+            if follow_up {
                 self.refresh();
             }
         }
@@ -845,7 +832,7 @@ impl App {
                 }
             }
             Control::Refresh => {
-                if !self.busy {
+                if !self.refresh_state.busy() {
                     self.refresh();
                 }
             }
@@ -1007,7 +994,7 @@ impl App {
             ui: &self.ui,
             readings: &self.readings,
             cfg: &self.cfg,
-            busy: self.busy,
+            busy: self.refresh_state.busy(),
             last: self.last,
             scan_error: &self.scan_error,
             layout_status: &self.layout_status,
@@ -1295,11 +1282,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_DEVICECHANGE => {
                 // Debounce hotplug bursts with a one-shot Windows timer.
                 SetTimer(app.host, 2, 1000, None);
-                app.rescan = true;
+                app.refresh_state.invalidate();
                 return 0;
             }
             WM_POWERBROADCAST if wp == 0x12 || wp == 7 => {
-                app.rescan = true;
+                app.refresh_state.invalidate();
                 app.refresh();
                 return 1;
             }
