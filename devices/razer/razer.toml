@@ -1,3 +1,4 @@
+# Preserve the legacy reader effective 1 ms minimum/fallback. See docs/DEVICE_PACKS.md.
 schema_version = 1
 pack_version = "1.0.0"
 
@@ -7,7 +8,7 @@ pid = 0x001F
 name = "Razer Naga Epic"
 transaction = 0xFF
 interface = 0
-wait_us = 600
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -17,7 +18,7 @@ pid = 0x0024
 name = "Razer Mamba 2012"
 transaction = 0xFF
 interface = 0
-wait_us = 600
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -27,7 +28,7 @@ pid = 0x0025
 name = "Razer Mamba 2012"
 transaction = 0xFF
 interface = 0
-wait_us = 600
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -37,7 +38,7 @@ pid = 0x0032
 name = "Razer Ouroboros"
 transaction = 0xFF
 interface = 0
-wait_us = 600
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -47,7 +48,7 @@ pid = 0x003E
 name = "Razer Naga Epic Chroma"
 transaction = 0xFF
 interface = 0
-wait_us = 600
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -57,7 +58,7 @@ pid = 0x003F
 name = "Razer Naga Epic Chroma"
 transaction = 0xFF
 interface = 0
-wait_us = 600
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -67,7 +68,7 @@ pid = 0x0044
 name = "Razer Mamba Chroma"
 transaction = 0xFF
 interface = 0
-wait_us = 600
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -77,7 +78,7 @@ pid = 0x0045
 name = "Razer Mamba Chroma"
 transaction = 0xFF
 interface = 0
-wait_us = 600
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -87,7 +88,7 @@ pid = 0x0059
 name = "Razer Lancehead"
 transaction = 0x3F
 interface = 0
-wait_us = 600
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -97,7 +98,7 @@ pid = 0x005A
 name = "Razer Lancehead"
 transaction = 0x3F
 interface = 0
-wait_us = 600
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -107,7 +108,7 @@ pid = 0x0062
 name = "Razer Atheris"
 transaction = 0x1F
 interface = 0
-wait_us = 400_000
+wait_us = 1000
 charging = false
 vid = 0x1532
 
@@ -117,7 +118,7 @@ pid = 0x006F
 name = "Razer Lancehead Wireless"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -127,7 +128,7 @@ pid = 0x0070
 name = "Razer Lancehead Wireless"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -137,7 +138,7 @@ pid = 0x0072
 name = "Razer Mamba Wireless"
 transaction = 0x3F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -147,7 +148,7 @@ pid = 0x0073
 name = "Razer Mamba Wireless"
 transaction = 0x3F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -157,7 +158,7 @@ pid = 0x0077
 name = "Razer Pro Click"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -167,7 +168,7 @@ pid = 0x007A
 name = "Razer Viper Ultimate"
 transaction = 0xFF
 interface = 0
-wait_us = 59_900
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -177,7 +178,7 @@ pid = 0x007B
 name = "Razer Viper Ultimate"
 transaction = 0xFF
 interface = 0
-wait_us = 59_900
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -187,7 +188,7 @@ pid = 0x007C
 name = "Razer DeathAdder V2 Pro"
 transaction = 0x3F
 interface = 0
-wait_us = 59_900
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -197,7 +198,7 @@ pid = 0x007D
 name = "Razer DeathAdder V2 Pro"
 transaction = 0x3F
 interface = 0
-wait_us = 59_900
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -207,7 +208,7 @@ pid = 0x0080
 name = "Razer Pro Click"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -217,7 +218,7 @@ pid = 0x0083
 name = "Razer Basilisk X HyperSpeed"
 transaction = 0xFF
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = false
 vid = 0x1532
 
@@ -227,7 +228,7 @@ pid = 0x0086
 name = "Razer Basilisk Ultimate"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -237,7 +238,7 @@ pid = 0x0088
 name = "Razer Basilisk Ultimate"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -247,7 +248,7 @@ pid = 0x008F
 name = "Razer Naga Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 600
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -257,7 +258,7 @@ pid = 0x0090
 name = "Razer Naga Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -267,7 +268,7 @@ pid = 0x0094
 name = "Razer Orochi V2"
 transaction = 0x1F
 interface = 0
-wait_us = 400_000
+wait_us = 1000
 charging = false
 vid = 0x1532
 
@@ -277,7 +278,7 @@ pid = 0x0095
 name = "Razer Orochi V2"
 transaction = 0x1F
 interface = 0
-wait_us = 400_000
+wait_us = 1000
 charging = false
 vid = 0x1532
 
@@ -287,7 +288,7 @@ pid = 0x009A
 name = "Razer Pro Click Mini"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -297,7 +298,7 @@ pid = 0x009C
 name = "Razer DeathAdder V2 X HyperSpeed"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = false
 vid = 0x1532
 
@@ -307,7 +308,7 @@ pid = 0x009E
 name = "Razer Viper Mini SE"
 transaction = 0x1F
 interface = 0
-wait_us = 59_900
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -317,7 +318,7 @@ pid = 0x009F
 name = "Razer Viper Mini SE"
 transaction = 0x1F
 interface = 0
-wait_us = 59_900
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -327,7 +328,7 @@ pid = 0x00A5
 name = "Razer Viper V2 Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -337,7 +338,7 @@ pid = 0x00A6
 name = "Razer Viper V2 Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -347,7 +348,7 @@ pid = 0x00A7
 name = "Razer Naga V2 Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -357,7 +358,7 @@ pid = 0x00A8
 name = "Razer Naga V2 Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -367,7 +368,7 @@ pid = 0x00AA
 name = "Razer Basilisk V3 Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -377,7 +378,7 @@ pid = 0x00AB
 name = "Razer Basilisk V3 Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -387,7 +388,7 @@ pid = 0x00AF
 name = "Razer Cobra Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -397,7 +398,7 @@ pid = 0x00B0
 name = "Razer Cobra Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -407,7 +408,7 @@ pid = 0x00B3
 name = "Razer HyperPolling Wireless Dongle"
 transaction = 0x1F
 interface = 0
-wait_us = 59_900
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -417,7 +418,7 @@ pid = 0x00B4
 name = "Razer Naga V2 HyperSpeed"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = false
 vid = 0x1532
 
@@ -427,7 +428,7 @@ pid = 0x00B6
 name = "Razer DeathAdder V3 Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -437,7 +438,7 @@ pid = 0x00B7
 name = "Razer DeathAdder V3 Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -447,7 +448,7 @@ pid = 0x00B8
 name = "Razer Viper V3 HyperSpeed"
 transaction = 0x1F
 interface = 0
-wait_us = 59_900
+wait_us = 1000
 charging = false
 vid = 0x1532
 
@@ -457,7 +458,7 @@ pid = 0x00B9
 name = "Razer Basilisk V3 X HyperSpeed"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = false
 vid = 0x1532
 
@@ -467,7 +468,7 @@ pid = 0x00BE
 name = "Razer DeathAdder V4 Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -477,7 +478,7 @@ pid = 0x00BF
 name = "Razer DeathAdder V4 Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -487,7 +488,7 @@ pid = 0x00C0
 name = "Razer Viper V3 Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -497,7 +498,7 @@ pid = 0x00C1
 name = "Razer Viper V3 Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 59_900
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -507,7 +508,7 @@ pid = 0x00C2
 name = "Razer DeathAdder V3 Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -517,7 +518,7 @@ pid = 0x00C3
 name = "Razer DeathAdder V3 Pro"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -527,7 +528,7 @@ pid = 0x00C4
 name = "Razer DeathAdder V3 HyperSpeed"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -537,7 +538,7 @@ pid = 0x00C5
 name = "Razer DeathAdder V3 HyperSpeed"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -547,7 +548,7 @@ pid = 0x00C7
 name = "Razer Pro Click V2 Vertical Edition"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -557,7 +558,7 @@ pid = 0x00C8
 name = "Razer Pro Click V2 Vertical Edition"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -567,7 +568,7 @@ pid = 0x00CC
 name = "Razer Basilisk V3 Pro 35K"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -577,7 +578,7 @@ pid = 0x00CD
 name = "Razer Basilisk V3 Pro 35K"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -587,7 +588,7 @@ pid = 0x00D0
 name = "Razer Pro Click V2"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -597,7 +598,7 @@ pid = 0x00D1
 name = "Razer Pro Click V2"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -607,7 +608,7 @@ pid = 0x00D3
 name = "Razer Basilisk Mobile"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = false
 vid = 0x1532
 
@@ -617,7 +618,7 @@ pid = 0x00D4
 name = "Razer Basilisk Mobile"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = false
 vid = 0x1532
 
@@ -627,7 +628,7 @@ pid = 0x00D6
 name = "Razer Basilisk V3 Pro 35K Phantom Green Edition"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -637,7 +638,7 @@ pid = 0x00D7
 name = "Razer Basilisk V3 Pro 35K Phantom Green Edition"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -647,7 +648,7 @@ pid = 0x00DA
 name = "Razer Cobra HyperSpeed"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -657,7 +658,7 @@ pid = 0x00DB
 name = "Razer Cobra HyperSpeed"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -667,7 +668,7 @@ pid = 0x00DE
 name = "Razer Viper V3 Pro SE"
 transaction = 0x1F
 interface = 0
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -677,7 +678,7 @@ pid = 0x00DF
 name = "Razer Viper V3 Pro SE"
 transaction = 0x1F
 interface = 0
-wait_us = 59_900
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -687,7 +688,7 @@ pid = 0x00E2
 name = "Razer Basilisk V4 Pro"
 transaction = 0x1F
 interface = 3
-wait_us = 59_900
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -697,7 +698,7 @@ pid = 0x00E3
 name = "Razer Basilisk V4 Pro"
 transaction = 0x1F
 interface = 3
-wait_us = 59_900
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -707,7 +708,7 @@ pid = 0x00E5
 name = "Razer Viper V4 Pro"
 transaction = 0x1F
 interface = 3
-wait_us = 59_900
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -717,7 +718,7 @@ pid = 0x00E6
 name = "Razer Viper V4 Pro"
 transaction = 0x1F
 interface = 3
-wait_us = 59_900
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -727,7 +728,7 @@ pid = 0x0296
 name = "Razer DeathStalker V2 Pro TKL"
 transaction = 0x9F
 interface = 2
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -737,7 +738,7 @@ pid = 0x0298
 name = "Razer DeathStalker V2 Pro TKL"
 transaction = 0x1F
 interface = 3
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -747,7 +748,7 @@ pid = 0x0290
 name = "Razer DeathStalker V2 Pro"
 transaction = 0x9F
 interface = 2
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -757,7 +758,7 @@ pid = 0x0292
 name = "Razer DeathStalker V2 Pro"
 transaction = 0x1F
 interface = 3
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -767,7 +768,7 @@ pid = 0x025C
 name = "Razer BlackWidow V3 Pro"
 transaction = 0x9F
 interface = 2
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -777,7 +778,7 @@ pid = 0x025A
 name = "Razer BlackWidow V3 Pro"
 transaction = 0x3F
 interface = 2
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -787,7 +788,7 @@ pid = 0x0271
 name = "Razer BlackWidow V3 Mini HyperSpeed"
 transaction = 0x9F
 interface = 3
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -797,7 +798,7 @@ pid = 0x0258
 name = "Razer BlackWidow V3 Mini HyperSpeed"
 transaction = 0x1F
 interface = 3
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -807,7 +808,7 @@ pid = 0x02BA
 name = "Razer BlackWidow V4 Mini HyperSpeed"
 transaction = 0x9F
 interface = 3
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -817,7 +818,7 @@ pid = 0x02B9
 name = "Razer BlackWidow V4 Mini HyperSpeed"
 transaction = 0x1F
 interface = 3
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -827,7 +828,7 @@ pid = 0x02D5
 name = "Razer BlackWidow V4 Tenkeyless HyperSpeed"
 transaction = 0x9F
 interface = 2
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
 
@@ -837,6 +838,6 @@ pid = 0x02D7
 name = "Razer BlackWidow V4 Tenkeyless HyperSpeed"
 transaction = 0x1F
 interface = 3
-wait_us = 31_000
+wait_us = 1000
 charging = true
 vid = 0x1532
