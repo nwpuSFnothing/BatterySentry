@@ -19,6 +19,32 @@ BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 
 
 安装、添加型号、回滚和独立打包见 [设备包指南](docs/DEVICE_PACKS.md)。
 
+## 项目目录
+
+| 路径 | 用途 |
+| --- | --- |
+| `Cargo.toml`、`Cargo.lock`、`build.rs` | 项目依赖、锁定版本、Windows 资源与内置设备库构建 |
+| `src/main.rs`、`src/cli.rs`、`src/app/` | 程序入口、命令行、窗口生命周期与后台刷新 |
+| `src/catalog/`、`devices/` | 设备库加载校验与按厂商维护的 TOML 数据 |
+| `src/scan/`、`src/drivers.rs`、`src/receivers/` | 扫描计划、状态缓存、直接驱动和接收器协议 |
+| `src/hid/`、`src/taskbar/`、`src/ui/` | Windows HID 通信、任务栏集成和界面绘制 |
+| `assets/`、`images/` | 构建资源和说明截图 |
+| `docs/`、`protocols/`、`licenses/` | 维护指南、架构记录、历史协议资料和许可 |
+| `scripts/package-devices.ps1` | 独立校验和打包设备库 |
+| `target/` | Cargo 本地构建输出，不随源码分发 |
+
+## 从源码构建
+
+在 Windows 上安装支持 Rust 2024 的 MSVC 工具链、Visual Studio C++ 构建工具和 Windows SDK。在包含 `Cargo.toml` 的目录执行：
+
+```powershell
+cargo test --locked
+cargo build --release --locked
+.\target\release\BatterySentry.exe --check-devices .\devices
+```
+
+构建产物位于 `target/release/BatterySentry.exe`。启动时只从 **EXE 所在目录** 读取外部 `devices/`，不从当前工作目录读取。将 EXE 复制到项目根目录后，仓库中的 `devices/` 就会作为外部包加载；只复制 EXE 到空目录则使用内置库。
+
 ## 界面
 
 - 主界面

@@ -23,6 +23,12 @@
 | Xbox | 改用 Windows XInput，检测到已知 Xbox USB 接收器后才启用；只显示空/低/中/满，不伪造百分比或充电状态；未实机验证 |
 | 标准 HID 电量 | 按描述符读取 Battery Strength / State of Charge；未知厂商放到后台补充发现，避免拖住已知设备 |
 
+## 设备规则维护
+
+- ATK、AULA 的直接接收器与身份映射，以及表格化的鼠标、键盘、耳机、Sony 手柄、Corsair 和 ASUS Omni 路由，在 [`devices/`](devices/) 中维护。更新已有模板的规则见[设备包指南](docs/DEVICE_PACKS.md)。
+- HID++ 多槽位发现、被动上报、XInput、通用 HID 回退和底层通信仍由原生代码处理。新增协议不能只靠添加 TOML 文件完成。
+- `--check-devices` 输出的是合并后的规则和映射数量，不是已验证的实物型号数量。`protocols/` 中的 CSV 不参与运行时加载。
+
 ## 行为与限制
 
 - 先显示取得的电量，再补充可选型号信息；不能确认型号时显示品牌加 Device。型号表不能代替设备自身身份查询。
