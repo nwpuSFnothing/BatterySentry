@@ -1,8 +1,7 @@
 device-battery-viewer
 https://github.com/CharlesGool/device-battery-viewer
 
-The devices page's HID access (Native/Hid.cs) and its Logitech HID++ 2.0 battery reading (the flow, the battery features
-and the voltage curve in Core/DeviceProtocols.cs and Native/HidBatteries.cs) are ported from device-battery-viewer.
+Protocol reference: HID access, Logitech HID++ 2.0 battery features, query sequence and voltage curve.
 
 MIT License
 
@@ -29,8 +28,7 @@ SOFTWARE.
 razer-battery-report
 https://github.com/xzeldon/razer-battery-report
 
-The devices page's Razer report, its checksum, the query's retries and the catalog of models and transaction ids
-(Core/DeviceProtocols.cs) are ported from razer-battery-report.
+Protocol reference: Razer reports, checksums, retries, models and transaction IDs.
 
 Copyright 2024 Timofey Gelazoniya <contact@zeldon.ru>
 
@@ -55,7 +53,7 @@ SOFTWARE.
 ATK-A9-Battery
 https://github.com/Lkig/ATK-A9-Battery
 
-The devices page's ATK/VXE (Nordic "BitMouse") battery frames follow ATK-A9-Battery.
+Protocol reference: ATK/VXE (Nordic "BitMouse") battery frames.
 
 MIT License
 
@@ -82,7 +80,7 @@ SOFTWARE.
 atkctl
 https://github.com/cobanov/atkctl
 
-The devices page's Compx battery frames follow atkctl's protocol notes.
+Protocol reference: Compx battery frames.
 
 MIT License
 
@@ -109,7 +107,7 @@ SOFTWARE.
 InphicBatteryTray
 https://github.com/Tan-TanZi/InphicBatteryTray
 
-The devices page's Inphic IN9 battery frames follow InphicBatteryTray.
+Protocol reference: Inphic IN9 battery frames.
 
 MIT License
 
@@ -136,8 +134,7 @@ SOFTWARE.
 aj179-linux
 https://github.com/Rockeyxx/aj179-linux
 
-The devices page's AJAZZ / AJ179 (XCTECH) interrupt report framing and 0x10 / 0xC0 field layout follow aj179-linux's
-PROTOCOL.md (MIT). No aj179-linux source was copied into BrimDeck.
+Protocol reference: aj179-linux's PROTOCOL.md (MIT), AJAZZ / AJ179 (XCTECH) interrupt report framing and 0x10 / 0xC0 field layout.
 
 MIT License
 
@@ -164,12 +161,11 @@ SOFTWARE.
 HaloBattery
 https://github.com/HeyOkay/HaloBattery
 
-The devices page's reading of the Compx 17-byte reply, the 0x83 feature exchange of WLmouse, G-Wolves, LAMZU and the
+Protocol references: the Compx 17-byte reply, the 0x83 feature exchange of WLmouse, G-Wolves, LAMZU and the
 MCHOSE A5 Pro Max with its model lists, the MCHOSE RealTek and G7 exchanges, the HyperX Cloud III, III S and Alpha 2
 requests, the NZXT Lift Elite's telemetry, the SteelSeries mouse replies, the Razer keyboards' transaction ids, the
-Corsair receivers' get-property exchange and the JBL Quantum 910's reports (Core/DeviceProtocols.cs), and the listening
-to the receivers that report on their own (Native/PushEvents.cs, after jbl.py's reader), follow HaloBattery's providers
-and docs/protocols.md.
+Corsair receivers' get-property exchange, JBL Quantum 910 reports and unsolicited reports.
+See HaloBattery's providers and docs/protocols.md.
 
 MIT License
 
@@ -196,10 +192,9 @@ SOFTWARE.
 vigil-watt
 https://github.com/evren-oct/vigil-watt
 
-The devices page's ATK, HECATE and VGN collections for the Compx frame, the LINGBAO M5PRO Max, CHERRY PIXIU75 and HECATE
+Protocol references: ATK, HECATE and VGN collections for the Compx frame, the LINGBAO M5PRO Max, CHERRY PIXIU75 and HECATE
 G5M Pro reads, the MCHOSE G3 V2 query, the ROG Delta II headset, the ROG Omni receiver's pairing table, and the DELUX,
-Inphic ZHEN, Rapoo, AULA G9 and HyperX Cloud Flight 2 reports (Core/DeviceProtocols.cs) follow vigil-watt's
-docs/hardware notes.
+Inphic ZHEN, Rapoo, AULA G9 and HyperX Cloud Flight 2 reports. See vigil-watt's docs/hardware notes.
 
 MIT License
 
@@ -226,7 +221,7 @@ SOFTWARE.
 mouse-battery-tray (incconutwo)
 https://github.com/incconutwo/mouse-battery-tray
 
-The devices page's Beken (Attack Shark) report layout, device ids and charging states follow this mouse-battery-tray.
+Protocol reference: Beken (Attack Shark) report layout, device IDs and charging states.
 
 MIT License
 
@@ -253,8 +248,7 @@ SOFTWARE.
 mouse-battery-tray (misaka310)
 https://github.com/misaka310/mouse-battery-tray
 
-The devices page's Attack Shark collection (interface 2, usage page 0x000A) and its X1 device id follow this
-mouse-battery-tray.
+Protocol reference: Attack Shark collection (interface 2, usage page 0x000A) and X1 device ID.
 
 MIT License
 
@@ -281,7 +275,7 @@ SOFTWARE.
 rapoo-tray
 https://github.com/Iris-0109/rapoo-tray
 
-The devices page's Rapoo second-generation status report and its product ids follow rapoo-tray.
+Protocol reference: Rapoo second-generation status report and product IDs.
 
 MIT License
 
@@ -308,7 +302,7 @@ SOFTWARE.
 MouseDock
 https://github.com/late-autumn-gif/mousedock
 
-The devices page's LAMZU Inca ids on the 0x83 exchange follow MouseDock's device table.
+Protocol reference: LAMZU Inca IDs on the 0x83 exchange.
 
 MIT License
 
@@ -335,8 +329,7 @@ SOFTWARE.
 mousectl
 https://github.com/D3m0nZOnFire/mousectl
 
-The devices page's Rapoo VT3 PRO (first generation) battery query, its link byte and the busy-then-answer reading of its
-input report follow mousectl's rapoo_vt3pro driver.
+Protocol reference: Rapoo VT3 PRO (first generation) battery query, link byte and busy-then-answer input reports.
 
 MIT License
 
@@ -363,8 +356,7 @@ SOFTWARE.
 rivalcfg
 https://github.com/flozz/rivalcfg
 
-The devices page's SteelSeries mouse models, interfaces and battery commands (Core/DeviceProtocols.cs) follow rivalcfg's
-device profiles.
+Protocol reference: SteelSeries mouse models, interfaces and battery commands.
 
             DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE
                     Version 2, December 2004
@@ -383,8 +375,6 @@ device profiles.
 Fluent UI System Icons (keyboard_24_filled)
 https://github.com/microsoft/fluentui-system-icons
 
-The devices page's and the collapsed row's keyboard icon is this icon's path.
-
 MIT License
 
 Copyright (c) 2020 Microsoft Corporation
@@ -398,8 +388,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 Tabler Icons (device-airpods)
 https://github.com/tabler/tabler-icons
 
-The devices page's and the collapsed row's earbuds icon is this icon's outline, filled.
-
 MIT License
 
 Copyright (c) 2020-2026 Paweł Kuna
@@ -412,8 +400,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 Material Symbols 0.48.3 (Rounded, filled, weight 400: mouse, headphones, stadia_controller, stylus, speaker, devices_other, bolt)
 https://github.com/google/material-design-icons
-
-The devices page's and the collapsed row's other device icons and the charging bolt are these icons' paths.
 
 Apache License 2.0
 

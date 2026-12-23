@@ -8,7 +8,7 @@ pub(crate) fn handle(args: &[String]) -> bool {
             "{}\n\n{}\n\n{}\n\n{}",
             include_str!("../LICENSE"),
             include_str!("../THIRD_PARTY_NOTICES.md"),
-            include_str!("../licenses/BrimDeck-Apache-2.0.txt"),
+            include_str!("../licenses/Apache-2.0.txt"),
             include_str!("../licenses/Receiver-protocol-notices.txt")
         );
         return true;

@@ -1,6 +1,6 @@
 # 接收器电量支持
 
-当前实现已替换历史扩展的扫描、监听、编解码与系统通信代码，保留协议和型号事实。资料见 [协议目录](protocols/README.md)，来源与许可见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+BatterySentry 使用 Rust 实现设备扫描、报告监听、协议编解码及 Windows HID 通信。资料见 [协议目录](protocols/README.md)，来源与许可见 [第三方说明](THIRD_PARTY_NOTICES.md)。
 
 “已实现”表示接口匹配、请求与解析已接入，不代表已用所有实物验证。
 
@@ -8,15 +8,15 @@
 | --- | --- |
 | ATK `373B:1216` | 保留本项目既有电量和 CID/MID 识别路径；本机曾读到 A9 Plus NK |
 | AULA `3554:FA09` | 保留本项目既有电量及 PSD 识别路径；本机曾读到 F87 Pro |
-| BitMouse、Compx、VGN 键盘 | 已重新实现；扩展型号未逐台实机验证 |
-| Endgame Gear、VAXEE、Inphic | 已重新实现功能报告查询；未实机验证 |
+| BitMouse、Compx、VGN 键盘 | 已接入查询；扩展型号未逐台实机验证 |
+| Endgame Gear、VAXEE、Inphic | 已支持功能报告查询；未实机验证 |
 | 功能报告 0x83 | 70 条型号资料保留，新旧格式解析已接入；未实机验证 |
-| MCHOSE、AJAZZ、Nordic、LINGBAO、NZXT、CHERRY、HECATE | 已重新实现对应协议；未实机验证 |
+| MCHOSE、AJAZZ、Nordic、LINGBAO、NZXT、CHERRY、HECATE | 已支持对应协议；未实机验证 |
 | ASUS / Omni | 保留 55 条直接通道和 18 条 Omni 资料，已接入查询；未实机验证 |
 | SteelSeries 鼠标 / Razer | 分别保留 22 / 84 条型号资料并接入查询；未实机验证 |
-| Logitech HID++ 1.0/2.0 | 根特性发现、最多六槽位、电量/电压/耳机 ADC、名称查询已重新实现；未实机验证 |
-| Corsair | 属性查询、路由、会话初始化和重复确认已重新实现；等待预算有所收紧，慢响应硬件需要实测 |
-| SteelSeries / HyperX / MCHOSE 耳机 | 对应请求和解析已重新实现；部分设备的多接口或事件时序需要实测 |
+| Logitech HID++ 1.0/2.0 | 根特性发现、最多六槽位、电量/电压/耳机 ADC、名称查询已实现；未实机验证 |
+| Corsair | 属性查询、路由、会话初始化和重复确认已实现；慢响应硬件需要实测 |
+| SteelSeries / HyperX / MCHOSE 耳机 | 已支持对应请求和解析；部分设备的多接口或事件时序需要实测 |
 | 被动上报设备 | Attack Shark、DELUX、Inphic、Rapoo、AULA G9、Steam、JBL、PULSE 3D、Flight 2；按需共用一个读取线程，未实机验证 |
 | Rapoo 一代 | Input Report 忙/完成状态转换查询已实现；未实机验证 |
 | PlayStation | 已实现既有 USB/适配器输入报告解析；未实机验证 |
