@@ -56,6 +56,12 @@ impl Panel {
                 w: inner,
                 h: 44,
             },
+            Control::ReloadPacks => Bounds {
+                x: MARGIN,
+                y: y + 252,
+                w: inner,
+                h: BUTTON_HEIGHT,
+            },
             Control::Refresh => Bounds {
                 x: MARGIN,
                 y: f + 12,
@@ -119,18 +125,14 @@ impl Panel {
                 Control::Option(3),
                 Control::Option(4),
                 Control::Option(5),
+                Control::ReloadPacks,
                 Control::Exit,
                 Control::Back,
             ],
         }
     }
     pub fn ensure_visible(&mut self, control: Control, count: usize) {
-        if self.page == Page::Settings
-            && matches!(
-                control,
-                Control::Startup | Control::Tray | Control::Option(_)
-            )
-        {
+        if self.page == Page::Settings && control.in_content() {
             let b = self.bounds(control);
             let delta = if b.y < self.content_top() {
                 b.y - self.content_top()
@@ -161,7 +163,7 @@ impl Panel {
             .iter()
             .copied()
             .find(|c| {
-                let in_content = matches!(c, Control::Startup | Control::Tray | Control::Option(_));
+                let in_content = c.in_content();
                 (!in_content || (y >= self.content_top() && y < self.footer()))
                     && self.bounds(*c).contains(x, y)
             })

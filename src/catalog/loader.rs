@@ -209,7 +209,10 @@ impl Catalog {
             .and_then(|dir| Self::load(&dir))
             .unwrap_or_else(|error| {
                 eprintln!("Device packs: {error}; using embedded database");
-                Self::build(Layer::default(), 0).expect("validated embedded device database")
+                let mut catalog =
+                    Self::build(Layer::default(), 0).expect("validated embedded device database");
+                catalog.fallback = true;
+                catalog
             })
     }
 }

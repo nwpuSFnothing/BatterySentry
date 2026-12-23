@@ -15,6 +15,9 @@ pub(super) struct DeviceStore {
     history: HashMap<DeviceId, (Reading, Instant)>,
 }
 impl DeviceStore {
+    pub fn clear_active(&mut self) {
+        self.history.clear();
+    }
     pub fn retain_connections(&mut self, paths: &HashMap<String, u64>) {
         self.passive
             .retain(|_, r| paths.get(&r.path) == Some(&r.generation));

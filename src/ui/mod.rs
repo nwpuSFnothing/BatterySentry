@@ -48,10 +48,7 @@ impl View<'_> {
                     Page::Settings => self.paint_settings(c),
                 }
                 if let Some(control) = self.ui.focused
-                    && matches!(
-                        control,
-                        Control::Startup | Control::Tray | Control::Option(_)
-                    )
+                    && control.in_content()
                 {
                     self.paint_focus(c, control);
                 }
@@ -69,10 +66,8 @@ impl View<'_> {
         }
         self.paint_actions(c);
         if let Some(control) = self.ui.focused
-            && !matches!(
-                control,
-                Control::Startup | Control::Tray | Control::Option(_) | Control::Scrollbar
-            )
+            && !control.in_content()
+            && control != Control::Scrollbar
         {
             self.paint_focus(c, control);
         }

@@ -113,6 +113,7 @@ pub struct Catalog {
     omni: HashMap<u16, Model>,
     vendors: HashSet<u16>,
     files: usize,
+    fallback: bool,
 }
 impl Catalog {
     pub fn device(&self, i: &Interface) -> Option<&Device> {
@@ -132,6 +133,15 @@ impl Catalog {
     }
     pub fn omni(&self, pid: u16) -> Option<&Model> {
         self.omni.get(&pid)
+    }
+    pub fn status(&self) -> String {
+        if self.fallback {
+            return "Invalid pack · using built-ins".into();
+        }
+        if self.files == 0 {
+            return "Built-in database".into();
+        }
+        format!("{} external files", self.files)
     }
     pub fn summary(&self) -> String {
         let identities: usize = self

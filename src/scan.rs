@@ -30,6 +30,21 @@ impl Scanner {
             ..Self::default()
         }
     }
+    pub fn pack_status(&self) -> String {
+        self.catalog.status()
+    }
+
+    /// Called only between scans, after all scoped query threads have joined.
+    pub fn reload(&mut self, root: &std::path::Path) -> io::Result<()> {
+        let replacement = Catalog::load(root)?;
+        self.catalog = replacement;
+        self.invalidate_identities();
+        // Active history may have been produced by a replaced rule. Passive
+        // decoders are native and their connections have not changed.
+        self.store.clear_active();
+        Ok(())
+    }
+
     fn discover(&mut self, now: Instant) -> io::Result<Vec<Interface>> {
         let interfaces = match &self.interfaces {
             Some((infos, at)) if now.saturating_duration_since(*at) < Duration::from_secs(60) => {
@@ -221,6 +236,54 @@ mod regression {
             last_known: None,
             detail: crate::model::Detail::NoReply,
         }
+    }
+
+    #[test]
+    fn live_reload_replaces_valid_data_but_rolls_back_invalid_edits() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!(
+            "BatterySentry-packs-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let dir = root.join("custom");
+        fs::create_dir_all(&dir).unwrap();
+        let pack = dir.join("models.toml");
+        let iface = Interface {
+            path: "usb".into(),
+            vid: 0x373b,
+            pid: 0x1216,
+            page: 0xff05,
+            usage: 1,
+            input_len: 64,
+            output_len: 64,
+            feature_len: 0,
+            product: String::new(),
+            battery_features: vec![],
+        };
+        let mut scanner = Scanner::default();
+        scanner.reload(&root).unwrap();
+        let name = |s: &Scanner| s.catalog.device(&iface).unwrap().atk[&(2, 4)].clone();
+        assert_eq!(name(&scanner), "ATK A9 Plus NK");
+        let data = "schema_version=1\npack_version='test'\n[[models]]\nreceiver='atk-nk-receiver'\ncid=2\nmid=[4]\nname='Local model'";
+        fs::write(&pack, data).unwrap();
+        scanner.interfaces = Some((vec![iface.clone()], Instant::now()));
+        scanner.reload(&root).unwrap();
+        assert_eq!(name(&scanner), "Local model");
+        assert!(scanner.interfaces.is_none());
+        scanner.interfaces = Some((vec![iface.clone()], Instant::now()));
+        fs::write(&pack, "[[models]").unwrap();
+        assert!(scanner.reload(&root).is_err());
+        assert_eq!(name(&scanner), "Local model");
+        assert!(scanner.interfaces.is_some());
+        fs::remove_file(pack).unwrap();
+        scanner.reload(&root).unwrap();
+        assert_eq!(name(&scanner), "ATK A9 Plus NK");
+        fs::remove_dir(dir).unwrap();
+        fs::remove_dir(root).unwrap();
     }
 
     #[test]

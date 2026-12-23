@@ -28,9 +28,17 @@ pub enum Control {
     Scrollbar,
     Settings,
     Back,
+    ReloadPacks,
     Option(usize),
 }
 impl Control {
+    pub const COUNT: usize = 10 + crate::config::INTERVALS.len();
+    pub fn in_content(self) -> bool {
+        matches!(
+            self,
+            Self::Startup | Self::Tray | Self::Option(_) | Self::ReloadPacks
+        )
+    }
     pub fn index(self) -> usize {
         match self {
             Self::Close => 0,
@@ -42,7 +50,8 @@ impl Control {
             Self::Scrollbar => 6,
             Self::Settings => 7,
             Self::Back => 8,
-            Self::Option(i) => 9 + i,
+            Self::ReloadPacks => 9,
+            Self::Option(i) => 10 + i,
         }
     }
 }

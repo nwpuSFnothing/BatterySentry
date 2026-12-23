@@ -64,6 +64,9 @@ impl App {
                     self.ui.focused = Some(Control::Option(index));
                 }
             }
+            Control::ReloadPacks => {
+                self.reload_packs();
+            }
             Control::Refresh => {
                 if !self.refresh_state.busy() {
                     self.refresh();

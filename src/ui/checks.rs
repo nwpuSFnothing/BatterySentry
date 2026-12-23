@@ -88,6 +88,20 @@ fn scroll_and_hit_testing_survive_resize() {
 }
 
 #[test]
+fn reload_button_is_scrollable_and_hit_tested_on_settings_only() {
+    let mut panel = Panel::new(420, crate::theme::MIN_HEIGHT, false);
+    assert!(!panel.controls().contains(&Control::ReloadPacks));
+    panel.show_page(Page::Settings);
+    panel.ensure_visible(Control::ReloadPacks, 0);
+    let b = panel.bounds(Control::ReloadPacks);
+    assert!(b.y >= panel.content_top() && b.y + b.h <= panel.footer());
+    assert_eq!(panel.hit(b.x + 2, b.y + 2, 0), Some(Control::ReloadPacks));
+    for control in panel.controls() {
+        assert!(control.index() < panel.hover.len());
+    }
+}
+
+#[test]
 fn native_rendering_lifecycle() {
     // SAFETY: all fixture windows, resources and message operations belong to this test thread.
     unsafe {

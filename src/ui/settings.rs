@@ -44,6 +44,40 @@ impl View<'_> {
                 THEME.surface,
             );
         }
+        let reload = Control::ReloadPacks;
+        let b = self.ui.bounds(reload);
+        c.text(
+            &self.ui.pack_status,
+            b.x,
+            b.y - 28,
+            b.w,
+            22,
+            FONT_BODY,
+            WEIGHT_NORMAL,
+            THEME.muted,
+        );
+        c.round(
+            b.x,
+            b.y,
+            b.w,
+            b.h,
+            RADIUS_BUTTON,
+            self.button_color(reload, THEME.surface, THEME.surface_alt),
+        );
+        c.text(
+            if self.ui.reloading {
+                "Reloading…"
+            } else {
+                "Reload device packs"
+            },
+            b.x + 12,
+            b.y,
+            b.w - 24,
+            b.h,
+            FONT_BODY,
+            WEIGHT_MEDIUM,
+            THEME.accent,
+        );
         let first = self.ui.bounds(Control::Option(0));
         c.text(
             "Refresh interval",

@@ -1,4 +1,4 @@
-use super::{WM_RESULTS, refresh::Request};
+use super::{WM_PACKS, WM_RESULTS, refresh::Request};
 use crate::model::Reading;
 use std::{
     io,
@@ -10,6 +10,7 @@ use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::PostMessageW
 enum Work {
     Scan(Request),
     Reports,
+    Reload,
     Stop,
 }
 pub(super) struct ScanResult {
@@ -19,18 +20,29 @@ pub(super) struct ScanResult {
 pub(super) struct Worker {
     commands: Sender<Work>,
     results: Receiver<io::Result<ScanResult>>,
+    pub(super) packs: Receiver<io::Result<String>>,
     join: Option<JoinHandle<()>>,
 }
 impl Worker {
     pub(super) fn new(hwnd: HWND) -> io::Result<Self> {
         let (commands, rx) = mpsc::channel();
         let (tx, results) = mpsc::channel();
+        let (updates, packs) = mpsc::channel();
         let address = hwnd as usize;
         let wake = commands.clone();
         let join = thread::Builder::new()
             .name("battery-reader".into())
             .spawn(move || {
                 let mut scanner = crate::scan::Scanner::new();
+                let report_packs = |result, reload: bool| {
+                    if updates.send(result).is_ok() {
+                        // SAFETY: only a wakeup flag crosses the window message boundary.
+                        unsafe {
+                            PostMessageW(address as HWND, WM_PACKS, usize::from(reload), 0);
+                        }
+                    }
+                };
+                report_packs(Ok(scanner.pack_status()), false);
                 scanner.set_notify(move || {
                     let _ = wake.send(Work::Reports);
                 });
@@ -51,6 +63,13 @@ impl Worker {
                 while let Ok(work) = rx.recv() {
                     match work {
                         Work::Stop => break,
+                        Work::Reload => {
+                            let result = crate::catalog::Catalog::directory()
+                                .and_then(|dir| scanner.reload(&dir))
+                                .map(|()| scanner.pack_status());
+                            report_packs(result, true);
+                            continue;
+                        }
                         Work::Reports => {
                             for row in scanner.pending() {
                                 publish(row);
@@ -76,8 +95,12 @@ impl Worker {
         Ok(Self {
             commands,
             results,
+            packs,
             join: Some(join),
         })
+    }
+    pub(super) fn reload(&self) -> bool {
+        self.commands.send(Work::Reload).is_ok()
     }
     pub(super) fn request(&self, request: Request) -> bool {
         self.commands.send(Work::Scan(request)).is_ok()

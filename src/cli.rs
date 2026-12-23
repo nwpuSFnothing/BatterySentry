@@ -16,7 +16,7 @@ pub(crate) fn handle(args: &[String]) -> bool {
     if args.iter().any(|a| a == "--help") {
         app::console();
         println!(
-            "BatterySentry\n  --background   Start on taskbar\n  --once         Read batteries and exit\n  --list         List HID interfaces\n  --check-devices [DIR]  Validate packs without opening HID devices\n  --quit         Stop running instance\n  --licenses     Show receiver protocol licenses\n  --help         Show help"
+            "BatterySentry\n  --background   Start on taskbar\n  --once         Read batteries and exit\n  --list         List HID interfaces\n  --check-devices [DIR]  Validate packs without opening HID devices\n  --reload-devices  Validate and request a live reload\n  --quit         Stop running instance\n  --licenses     Show receiver protocol licenses\n  --help         Show help"
         );
         return true;
     }
@@ -37,6 +37,17 @@ pub(crate) fn handle(args: &[String]) -> bool {
             Ok(catalog) => println!("{}: {}", root.display(), catalog.summary()),
             Err(e) => fail(e),
         }
+        return true;
+    }
+    if args.iter().any(|a| a == "--reload-devices") {
+        app::console();
+        let root = crate::catalog::Catalog::directory().unwrap_or_else(|e| fail(e));
+        let catalog = crate::catalog::Catalog::load(&root).unwrap_or_else(|e| fail(e));
+        app::request_pack_reload().unwrap_or_else(|e| fail(e));
+        println!(
+            "Reload queued. Check Settings for the result. {}",
+            catalog.summary()
+        );
         return true;
     }
     if args.iter().any(|a| a == "--list") {

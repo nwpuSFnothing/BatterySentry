@@ -44,7 +44,56 @@ const PANEL_CLASS: &str = "BatterySentry.Panel";
 const WM_RESULTS: u32 = WM_APP + 2;
 const WM_OPEN: u32 = WM_APP + 3;
 const WM_EXIT: u32 = WM_APP + 4;
+const WM_RELOAD_PACKS: u32 = WM_APP + 5;
+const WM_PACKS: u32 = WM_APP + 6;
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
+
+/// Ask only the instance running this executable to load its own adjacent directory.
+pub fn request_pack_reload() -> io::Result<()> {
+    use std::os::windows::ffi::OsStringExt;
+    let name = desktop_instance_name()?;
+    let mut path = vec![0u16; 32768];
+    let mut len = path.len() as u32;
+    // SAFETY: UTF-16 inputs and output buffers live through each synchronous call.
+    // The remote window receives no pointer, only a fixed command identifier.
+    unsafe {
+        let host = FindWindowW(wide(CLASS).as_ptr(), wide(&name).as_ptr());
+        if host.is_null() {
+            return Err(io::Error::other(
+                "Start BatterySentry before reloading device packs",
+            ));
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(host, &mut pid);
+        let process = Handle::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid))?;
+        if QueryFullProcessImageNameW(process.raw(), 0, path.as_mut_ptr(), &mut len) == 0 {
+            return Err(error("Identify running BatterySentry"));
+        }
+        let running = std::ffi::OsString::from_wide(&path[..len as usize]);
+        if std::fs::canonicalize(running)? != std::fs::canonicalize(std::env::current_exe()?)? {
+            return Err(io::Error::other(
+                "A different copy of BatterySentry is running; use that copy to reload",
+            ));
+        }
+        let mut accepted = 0;
+        if SendMessageTimeoutW(
+            host,
+            WM_RELOAD_PACKS,
+            0,
+            0,
+            SMTO_ABORTIFHUNG,
+            2000,
+            &mut accepted,
+        ) == 0
+            || accepted != 1
+        {
+            return Err(io::Error::other(
+                "Reload not accepted: instance busy or incompatible",
+            ));
+        }
+    }
+    Ok(())
+}
 
 pub fn console() {
     // SAFETY: attaching to the parent console has no borrowed pointers.
@@ -107,6 +156,17 @@ impl App {
             scan_error: String::new(),
             tray: None,
         }
+    }
+    fn reload_packs(&mut self) -> bool {
+        if self.ui.reloading {
+            return false;
+        }
+        self.ui.reloading = self.worker.as_ref().is_some_and(Worker::reload);
+        if !self.ui.reloading {
+            self.ui.pack_status = "Device worker unavailable".into();
+        }
+        self.invalidate();
+        self.ui.reloading
     }
     fn refresh(&mut self) {
         if self.refresh_state.request(|request| {
@@ -648,6 +708,30 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 app.refresh_state.invalidate();
                 app.refresh();
                 return 1;
+            }
+            WM_RELOAD_PACKS if hwnd == app.host => return isize::from(app.reload_packs()),
+            WM_PACKS if hwnd == app.host => {
+                if let Some(result) = app.worker.as_ref().and_then(|w| w.packs.try_recv().ok()) {
+                    if wp != 0 {
+                        app.ui.reloading = false;
+                    }
+                    match result {
+                        Ok(status) => {
+                            app.ui.pack_status = status;
+                            if wp != 0 {
+                                app.refresh_state.invalidate();
+                                app.refresh();
+                            }
+                        }
+                        Err(error) => {
+                            app.ui.pack_status =
+                                "Reload failed · previous database retained".into();
+                            show_error(&format!("Device packs were not changed.\n{error}"));
+                        }
+                    }
+                    app.invalidate();
+                }
+                return 0;
             }
             WM_RESULTS => {
                 app.results();
