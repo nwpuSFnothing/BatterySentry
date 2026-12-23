@@ -711,14 +711,16 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_RELOAD_PACKS if hwnd == app.host => return isize::from(app.reload_packs()),
             WM_PACKS if hwnd == app.host => {
-                if let Some(result) = app.worker.as_ref().and_then(|w| w.packs.try_recv().ok()) {
-                    if wp != 0 {
+                while let Some((reload, result)) =
+                    app.worker.as_ref().and_then(|w| w.packs.try_recv().ok())
+                {
+                    if reload {
                         app.ui.reloading = false;
                     }
                     match result {
                         Ok(status) => {
                             app.ui.pack_status = status;
-                            if wp != 0 {
+                            if reload {
                                 app.refresh_state.invalidate();
                                 app.refresh();
                             }
@@ -726,7 +728,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         Err(error) => {
                             app.ui.pack_status =
                                 "Reload failed · previous database retained".into();
+                            app.invalidate();
+                            // MessageBox pumps messages, including pending scan completions.
+                            drop(app);
                             show_error(&format!("Device packs were not changed.\n{error}"));
+                            return 0;
                         }
                     }
                     app.invalidate();

@@ -20,7 +20,7 @@ pub(super) struct ScanResult {
 pub(super) struct Worker {
     commands: Sender<Work>,
     results: Receiver<io::Result<ScanResult>>,
-    pub(super) packs: Receiver<io::Result<String>>,
+    pub(super) packs: Receiver<(bool, io::Result<String>)>,
     join: Option<JoinHandle<()>>,
 }
 impl Worker {
@@ -35,10 +35,10 @@ impl Worker {
             .spawn(move || {
                 let mut scanner = crate::scan::Scanner::new();
                 let report_packs = |result, reload: bool| {
-                    if updates.send(result).is_ok() {
-                        // SAFETY: only a wakeup flag crosses the window message boundary.
+                    if updates.send((reload, result)).is_ok() {
+                        // SAFETY: the message carries no data; the channel owns the result.
                         unsafe {
-                            PostMessageW(address as HWND, WM_PACKS, usize::from(reload), 0);
+                            PostMessageW(address as HWND, WM_PACKS, 0, 0);
                         }
                     }
                 };
