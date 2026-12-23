@@ -88,6 +88,24 @@ fn scroll_and_hit_testing_survive_resize() {
 }
 
 #[test]
+fn device_actions_share_the_footer_and_stay_clear_of_the_caption() {
+    use crate::theme::{GAP, MARGIN, MIN_HEIGHT, MIN_WIDTH};
+    for width in [MIN_WIDTH, 420, 600] {
+        let mut panel = Panel::new(width, MIN_HEIGHT, false);
+        panel.wheel(-120, 50);
+        let mut x = MARGIN;
+        for control in [Control::Refresh, Control::Settings, Control::Exit] {
+            let b = panel.bounds(control);
+            assert_eq!(b.x, x);
+            assert!(b.y >= panel.footer() && b.y >= 64 && b.y + b.h <= panel.height);
+            assert_eq!(panel.hit(b.x + b.w / 2, b.y + b.h / 2, 50), Some(control));
+            x = b.x + b.w + GAP;
+        }
+        assert_eq!(x - GAP, width - MARGIN);
+    }
+}
+
+#[test]
 fn reload_button_is_scrollable_and_hit_tested_on_settings_only() {
     let mut panel = Panel::new(420, crate::theme::MIN_HEIGHT, false);
     assert!(!panel.controls().contains(&Control::ReloadPacks));

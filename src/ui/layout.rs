@@ -31,6 +31,10 @@ impl Panel {
         let f = self.footer();
         let y = SETTINGS_TOP - self.settings_scroll;
         let inner = self.width - 2 * MARGIN;
+        let exit_width = 84;
+        let settings_width = 116;
+        let exit_x = self.width - MARGIN - exit_width;
+        let settings_x = exit_x - GAP - settings_width;
         match control {
             Control::Close => Bounds {
                 x: self.width - CONTROL_SIZE,
@@ -65,14 +69,14 @@ impl Panel {
             Control::Refresh => Bounds {
                 x: MARGIN,
                 y: f + 12,
-                w: inner - 108,
+                w: settings_x - GAP - MARGIN,
                 h: BUTTON_HEIGHT,
             },
             Control::Settings => Bounds {
-                x: self.width - 3 * CONTROL_SIZE,
-                y: 0,
-                w: CONTROL_SIZE,
-                h: CONTROL_SIZE,
+                x: settings_x,
+                y: f + 12,
+                w: settings_width,
+                h: BUTTON_HEIGHT,
             },
             Control::Back => Bounds {
                 x: MARGIN,
@@ -81,9 +85,9 @@ impl Panel {
                 h: BUTTON_HEIGHT,
             },
             Control::Exit => Bounds {
-                x: self.width - MARGIN - 100,
+                x: exit_x,
                 y: f + 12,
-                w: 100,
+                w: exit_width,
                 h: BUTTON_HEIGHT,
             },
             Control::Scrollbar => Bounds {
