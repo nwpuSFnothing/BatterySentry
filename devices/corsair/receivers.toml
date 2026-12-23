@@ -1,0 +1,44 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "corsair"
+vid = 0x1b1c
+pid = 0x1b7f
+name = "Corsair Dark Core RGB Pro SE"
+route = "padded"
+
+[[adapters]]
+protocol = "corsair"
+vid = 0x1b1c
+pid = 0x0a40
+name = "Corsair Virtuoso RGB Wireless SE"
+route = "session"
+
+[[adapters]]
+protocol = "corsair"
+vid = 0x1b1c
+pid = 0x0a3e
+name = "Corsair Virtuoso RGB Wireless SE"
+route = "nine_first"
+
+[[adapters]]
+protocol = "corsair"
+vid = 0x1b1c
+pid = 0x0a3d
+name = "Corsair Virtuoso RGB Wireless SE"
+route = "eight_first"
+
+[[adapters]]
+protocol = "corsair"
+vid = 0x1b1c
+pid = 0x0a64
+name = "Corsair Virtuoso RGB Wireless XT"
+route = "nine_first"
+
+[[adapters]]
+protocol = "corsair"
+vid = 0x1b1c
+pid = 0x0a62
+name = "Corsair Virtuoso RGB Wireless XT"
+route = "eight_first"

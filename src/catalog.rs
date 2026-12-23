@@ -2,7 +2,7 @@
 mod loader;
 mod profiles;
 use crate::hid::Interface;
-pub(crate) use profiles::{Model, Table};
+pub(crate) use profiles::{CorsairRoute, Model, Table};
 use serde::Deserialize;
 use std::{
     collections::{HashMap, HashSet},

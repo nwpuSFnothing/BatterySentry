@@ -119,7 +119,12 @@ fn adapter<'a>(i: &Interface, catalog: &'a Catalog) -> Option<Adapter<'a>> {
             Table::Endgame => Endgame,
             Table::Vaxee => Vaxee,
             Table::Mchose => Mchose,
-            Table::Omni => return None,
+            Table::Omni
+            | Table::Headset(_)
+            | Table::Corsair(_)
+            | Table::OmniReceiver
+            | Table::DualSense
+            | Table::DualShock4 => return None,
         };
         let accepted = routed(i, model)
             && match kind {
@@ -233,8 +238,8 @@ pub fn supported(i: &Interface, catalog: &Catalog) -> bool {
         && (adapter(i, catalog).is_some()
             || !i.battery_features.is_empty()
             || events::matches(i)
-            || packets::headset(i).is_some()
-            || packets::special(i)
+            || packets::headset(i, catalog).is_some()
+            || packets::special(i, catalog).is_some()
             || (i.vid == 0x046d && i.page >= 0xff00 && i.usage == 2))
 }
 fn reading(i: &Interface, slot: &str, label: &str, sample: Sample) -> Reading {
@@ -302,7 +307,7 @@ pub fn query(infos: &[Interface], catalog: &Catalog, publish: &impl Fn(Vec<Readi
         return;
     }
     for info in infos {
-        if let Some(value) = packets::query_headset(info, infos) {
+        if let Some(value) = packets::query_headset(info, infos, catalog) {
             publish(vec![value]);
             return;
         }

@@ -253,6 +253,8 @@ mod tests {
     #[test]
     fn rejects_conflicting_unknown_and_unsafe_settings() {
         for bad in [
+            "[[adapters]]\nprotocol='headset'\nvid=0x1038\npid=1\nname='No'\nfamily=10",
+            "[[adapters]]\nprotocol='corsair'\nvid=0x1b1c\npid=1\nname='No'\nroute='unknown'",
             "[[models]]\nreceiver='unknown'\nname='No'\npsd=[1,2,3,4,5,6]",
             "[[models]]\nreceiver='atk-nk-receiver'\ncid=2\nmid=[4,4]\nname='No'",
             "[[adapters]]\nprotocol='steel'\nvid=0x1038\npid=1\nname='No'\ninterface=0\ncommand=0xff",
@@ -279,7 +281,21 @@ mod tests {
     fn builtins_are_complete_and_external_tree_round_trips() {
         let base = Catalog::build(Layer::default(), 0).unwrap();
         assert!(base.direct.len() >= 2);
-        assert!(base.profiles.len() >= 302);
+        assert!(base.profiles.len() >= 347);
+        for (vid, pid, table) in [
+            (0x1038, 0x12e5, Table::Headset(4)),
+            (0x03f0, 0x06be, Table::Headset(10)),
+            (
+                0x1b1c,
+                0x0a40,
+                Table::Corsair(super::super::CorsairRoute::Session),
+            ),
+            (0x054c, 0x0df2, Table::DualSense),
+            (0x054c, 0x0ba0, Table::DualShock4),
+            (0x0b05, 0x1ace, Table::OmniReceiver),
+        ] {
+            assert_eq!(base.profile(vid, pid).unwrap().table, table);
+        }
         assert!(base.omni.len() >= 18);
         let loaded = Catalog::load(Path::new("devices")).unwrap();
         assert_eq!(loaded.files, BUILTINS.len());

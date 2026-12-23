@@ -1,0 +1,8 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "omni_receiver"
+vid = 0x0b05
+pid = 0x1ace
+name = "ASUS Omni"

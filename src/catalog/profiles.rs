@@ -24,6 +24,20 @@ pub enum Table {
     Endgame,
     Vaxee,
     Mchose,
+    Headset(u8),
+    DualSense,
+    DualShock4,
+    OmniReceiver,
+    Corsair(CorsairRoute),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CorsairRoute {
+    Padded,
+    Session,
+    EightFirst,
+    NineFirst,
 }
 
 #[derive(Debug)]
@@ -64,6 +78,29 @@ impl Model {
         let pid = usb(take("pid")?)?;
         use Table::*;
         let (table, keys): (Table, &[&str]) = match take("protocol")?.as_str() {
+            Some("headset") => {
+                let family = take("family")?
+                    .as_integer()
+                    .ok_or_else(|| invalid("missing headset family"))?;
+                if !matches!(
+                    (vid, family),
+                    (0x1038, 0..=4) | (0x03f0, 5 | 6 | 9..=11) | (0x0951, 7) | (0x3837, 8)
+                ) {
+                    return Err(invalid("unsupported headset family for VID"));
+                }
+                (Headset(family as u8), &[])
+            }
+            Some("dualsense") if vid == 0x054c => (DualSense, &[]),
+            Some("dualshock4") if vid == 0x054c => (DualShock4, &[]),
+            Some("omni_receiver") if vid == 0x0b05 => (OmniReceiver, &[]),
+            Some("corsair") if vid == 0x1b1c => (
+                Corsair(
+                    take("route")?
+                        .try_into()
+                        .map_err(|_| invalid("invalid Corsair route"))?,
+                ),
+                &[],
+            ),
             Some("razer") if vid == 0x1532 => {
                 (Razer, &["interface", "transaction", "wait_us", "charging"])
             }

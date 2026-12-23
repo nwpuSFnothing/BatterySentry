@@ -1,0 +1,32 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "dualsense"
+vid = 0x054c
+pid = 0x0ce6
+name = "DualSense"
+
+[[adapters]]
+protocol = "dualsense"
+vid = 0x054c
+pid = 0x0df2
+name = "DualSense"
+
+[[adapters]]
+protocol = "dualshock4"
+vid = 0x054c
+pid = 0x05c4
+name = "DualShock 4"
+
+[[adapters]]
+protocol = "dualshock4"
+vid = 0x054c
+pid = 0x09cc
+name = "DualShock 4"
+
+[[adapters]]
+protocol = "dualshock4"
+vid = 0x054c
+pid = 0x0ba0
+name = "DualShock 4"

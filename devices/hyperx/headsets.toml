@@ -1,0 +1,86 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "headset"
+vid = 0x03f0
+pid = 0x098d
+name = "HyperX Cloud Alpha Wireless"
+family = 5
+
+[[adapters]]
+protocol = "headset"
+vid = 0x03f0
+pid = 0x0696
+name = "HyperX Cloud II Wireless"
+family = 6
+
+[[adapters]]
+protocol = "headset"
+vid = 0x03f0
+pid = 0x018b
+name = "HyperX Cloud II Wireless"
+family = 6
+
+[[adapters]]
+protocol = "headset"
+vid = 0x0951
+pid = 0x16c4
+name = "HyperX Cloud Flight"
+family = 7
+
+[[adapters]]
+protocol = "headset"
+vid = 0x0951
+pid = 0x1723
+name = "HyperX Cloud Flight"
+family = 7
+
+[[adapters]]
+protocol = "headset"
+vid = 0x03f0
+pid = 0x05b7
+name = "HyperX Cloud III Wireless"
+family = 9
+
+[[adapters]]
+protocol = "headset"
+vid = 0x03f0
+pid = 0x0c9d
+name = "HyperX Cloud III Wireless"
+family = 9
+
+[[adapters]]
+protocol = "headset"
+vid = 0x03f0
+pid = 0x0995
+name = "HyperX Cloud III Wireless"
+family = 9
+
+[[adapters]]
+protocol = "headset"
+vid = 0x03f0
+pid = 0x0795
+name = "HyperX Cloud III Wireless"
+family = 9
+
+[[adapters]]
+protocol = "headset"
+vid = 0x03f0
+pid = 0x02cc
+name = "HyperX Cloud III S Wireless"
+family = 10
+
+[[adapters]]
+protocol = "headset"
+vid = 0x03f0
+pid = 0x06be
+name = "HyperX Cloud III S Wireless"
+family = 10
+
+[[adapters]]
+protocol = "headset"
+vid = 0x03f0
+pid = 0x08be
+name = "HyperX Cloud Alpha 2"
+family = 11

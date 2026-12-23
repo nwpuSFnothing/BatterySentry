@@ -1,0 +1,142 @@
+schema_version = 1
+pack_version = "1.0.0"
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x1260
+name = "SteelSeries Arctis 7"
+family = 0
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x12ad
+name = "SteelSeries Arctis 7"
+family = 0
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x1252
+name = "SteelSeries Arctis 7"
+family = 0
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x1280
+name = "SteelSeries Arctis 7"
+family = 0
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x12c2
+name = "SteelSeries Arctis 9"
+family = 1
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x12c4
+name = "SteelSeries Arctis 9"
+family = 1
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x22a1
+name = "SteelSeries Arctis Nova 7"
+family = 2
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x227e
+name = "SteelSeries Arctis Nova 7"
+family = 2
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x2258
+name = "SteelSeries Arctis Nova 7"
+family = 2
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x229e
+name = "SteelSeries Arctis Nova 7"
+family = 2
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x22ad
+name = "SteelSeries Arctis Nova 7"
+family = 2
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x22a9
+name = "SteelSeries Arctis Nova 7"
+family = 2
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x22a5
+name = "SteelSeries Arctis Nova 7"
+family = 2
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x2202
+name = "SteelSeries Arctis Nova 7"
+family = 3
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x2206
+name = "SteelSeries Arctis Nova 7"
+family = 3
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x223a
+name = "SteelSeries Arctis Nova 7"
+family = 3
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x227a
+name = "SteelSeries Arctis Nova 7"
+family = 3
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x22a4
+name = "SteelSeries Arctis Nova 7"
+family = 3
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x12e0
+name = "SteelSeries Arctis Nova Pro Wireless"
+family = 4
+
+[[adapters]]
+protocol = "headset"
+vid = 0x1038
+pid = 0x12e5
+name = "SteelSeries Arctis Nova Pro Wireless"
+family = 4

@@ -52,18 +52,18 @@ pub(super) fn headset_sample(k: u8, b: &[u8]) -> Option<Sample> {
     })
 }
 
-pub(super) fn request(k: u8) -> (&'static [u8], usize, &'static str) {
+pub(super) fn request(k: u8) -> (&'static [u8], usize) {
     match k {
-        0 => (&[6, 0x18], 2, "SteelSeries Arctis 7"),
-        1 => (&[0, 0x20], 2, "SteelSeries Arctis 9"),
-        2 | 3 => (&[0, 0xb0], 2, "SteelSeries Arctis Nova 7"),
-        4 => (&[6, 0xb0], 31, "SteelSeries Arctis Nova Pro Wireless"),
-        5 => (&[0x21, 0xbb, 0x0b], 31, "HyperX Cloud Alpha Wireless"),
-        6 => (&[6, 0xff, 0xbb, 2], 52, "HyperX Cloud II Wireless"),
-        7 => (&[0x21, 0xff, 5], 20, "HyperX Cloud Flight"),
-        8 => (&[0x55, 0x65, 1], 64, "MCHOSE X9"),
-        9 => (&[0x66, 0x89], 62, "HyperX Cloud III Wireless"),
-        10 => (&[0x0c, 2, 3, 1, 0, 6], 64, "HyperX Cloud III S Wireless"),
-        _ => (&[0x50, 2], 64, "HyperX Cloud Alpha 2"),
+        0 => (&[6, 0x18], 2),
+        1 => (&[0, 0x20], 2),
+        2 | 3 => (&[0, 0xb0], 2),
+        4 => (&[6, 0xb0], 31),
+        5 => (&[0x21, 0xbb, 0x0b], 31),
+        6 => (&[6, 0xff, 0xbb, 2], 52),
+        7 => (&[0x21, 0xff, 5], 20),
+        8 => (&[0x55, 0x65, 1], 64),
+        9 => (&[0x66, 0x89], 62),
+        10 => (&[0x0c, 2, 3, 1, 0, 6], 64),
+        _ => (&[0x50, 2], 64),
     }
 }

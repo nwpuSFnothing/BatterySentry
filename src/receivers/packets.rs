@@ -1,6 +1,7 @@
 //! Packet encoding/decoding from the wire-format notes in protocols/README.md.
 use super::{Adapter, Kind, Sample, exchange, path_number, reading};
 use crate::{
+    catalog::{Catalog, CorsairRoute, Model, Table},
     hid::{Interface, Transport},
     model::Reading,
 };
@@ -153,21 +154,10 @@ pub(super) fn query(i: &Interface, adapter: Adapter) -> io::Result<Option<Sample
 }
 
 // Receiver headset families. The numeric routes are protocol data, not device-type guesses.
-pub(super) fn headset(i: &Interface) -> Option<u8> {
-    let k = match (i.vid, i.pid) {
-        (0x1038, 0x1260 | 0x12ad | 0x1252 | 0x1280) => 0,
-        (0x1038, 0x12c2 | 0x12c4) => 1,
-        (0x1038, 0x22a1 | 0x227e | 0x2258 | 0x229e | 0x22ad | 0x22a9 | 0x22a5) => 2,
-        (0x1038, 0x2202 | 0x2206 | 0x223a | 0x227a | 0x22a4) => 3,
-        (0x1038, 0x12e0 | 0x12e5) => 4,
-        (0x03f0, 0x098d) => 5,
-        (0x03f0, 0x0696 | 0x018b) => 6,
-        (0x0951, 0x16c4 | 0x1723) => 7,
-        (0x3837, 0x6045) => 8,
-        (0x03f0, 0x05b7 | 0x0c9d | 0x0995 | 0x0795) => 9,
-        (0x03f0, 0x02cc | 0x06be) => 10,
-        (0x03f0, 0x08be) => 11,
-        _ => return None,
+pub(super) fn headset<'a>(i: &Interface, catalog: &'a Catalog) -> Option<(u8, &'a str)> {
+    let profile = catalog.profile(i.vid, i.pid)?;
+    let Table::Headset(k) = profile.table else {
+        return None;
     };
     let valid = match k {
         0 => path_number(&i.path, "&mi_") == Some(5),
@@ -179,13 +169,17 @@ pub(super) fn headset(i: &Interface) -> Option<u8> {
         10 => path_number(&i.path, "&mi_") == Some(3) && i.page >= 0xff00,
         _ => i.page >= 0xff00,
     };
-    valid.then_some(k)
+    valid.then_some((k, &profile.name))
 }
 mod headsets;
 use headsets::headset_sample;
-pub(super) fn query_headset(i: &Interface, infos: &[Interface]) -> Option<Reading> {
-    let k = headset(i)?;
-    let (prefix, size, label) = headsets::request(k);
+pub(super) fn query_headset(
+    i: &Interface,
+    infos: &[Interface],
+    catalog: &Catalog,
+) -> Option<Reading> {
+    let (k, label) = headset(i, catalog)?;
+    let (prefix, size) = headsets::request(k);
     let mut channels = vec![(i, Transport::open_collection(i).ok()?)];
     if k == 10 {
         channels.extend(
@@ -250,24 +244,25 @@ pub(super) fn query_headset(i: &Interface, infos: &[Interface]) -> Option<Readin
     }
     Some(reading(i, "device", label, sample))
 }
-pub(super) fn special(i: &Interface) -> bool {
-    (i.vid == 0x0b05 && i.pid == 0x1ace)
-        || (i.vid == 0x1b1c
-            && matches!(i.pid, 0x1b7f | 0x0a40 | 0x0a3e | 0x0a3d | 0x0a64 | 0x0a62)
-            && i.page >= 0xff00)
-        || (i.vid == 0x054c
-            && matches!(i.pid, 0x0ce6 | 0x0df2 | 0x05c4 | 0x09cc | 0x0ba0)
-            && i.page == 1
-            && i.usage == 5)
+pub(super) fn special<'a>(i: &Interface, catalog: &'a Catalog) -> Option<&'a Model> {
+    let model = catalog.profile(i.vid, i.pid)?;
+    match model.table {
+        Table::OmniReceiver => Some(model),
+        Table::Corsair(_) if i.page >= 0xff00 => Some(model),
+        Table::DualSense | Table::DualShock4 if i.page == 1 && i.usage == 5 => Some(model),
+        _ => None,
+    }
 }
 pub(super) fn query_special(
     infos: &[Interface],
     catalog: &crate::catalog::Catalog,
 ) -> Option<Vec<Reading>> {
-    let first = infos.iter().find(|i| special(i))?;
-    if first.vid == 0x054c {
+    let (first, profile) = infos
+        .iter()
+        .find_map(|i| special(i, catalog).map(|m| (i, m)))?;
+    if matches!(profile.table, Table::DualSense | Table::DualShock4) {
         let t = Transport::open_collection(first).ok()?;
-        let sense = matches!(first.pid, 0x0ce6 | 0x0df2);
+        let sense = profile.table == Table::DualSense;
         let sample = t
             .receive(Duration::from_millis(350), |b| {
                 if b.len() < 64 || b[0] != 1 {
@@ -299,18 +294,11 @@ pub(super) fn query_special(
             .flatten();
         return Some(
             sample
-                .map(|s| {
-                    vec![reading(
-                        first,
-                        "device",
-                        if sense { "DualSense" } else { "DualShock 4" },
-                        s,
-                    )]
-                })
+                .map(|s| vec![reading(first, "device", &profile.name, s)])
                 .unwrap_or_default(),
         );
     }
-    if first.vid == 0x0b05 {
+    if profile.table == Table::OmniReceiver {
         let i = infos.iter().find(|i| {
             path_number(&i.path, "&mi_") == Some(2) && path_number(&i.path, "&col") == Some(1)
         })?;
@@ -376,9 +364,12 @@ pub(super) fn query_special(
         }
         return Some(output);
     }
-    Some(corsair(infos))
+    let Table::Corsair(route) = profile.table else {
+        return None;
+    };
+    Some(corsair(infos, route, &profile.name))
 }
-fn corsair(infos: &[Interface]) -> Vec<Reading> {
+fn corsair(infos: &[Interface], mode: CorsairRoute, name: &str) -> Vec<Reading> {
     let Some(i) = infos
         .iter()
         .filter(|i| i.page >= 0xff00)
@@ -390,7 +381,7 @@ fn corsair(infos: &[Interface]) -> Vec<Reading> {
         return Vec::new();
     };
     let channels = [(i, t)];
-    let bare = i.pid != 0x1b7f;
+    let bare = mode != CorsairRoute::Padded;
     let request = |route, property| {
         padded(
             if bare { 64 } else { 65 },
@@ -415,7 +406,7 @@ fn corsair(infos: &[Interface]) -> Vec<Reading> {
         };
         Some(u16::from_le_bytes([*b.get(offset)?, *b.get(offset + 1)?]))
     };
-    if i.pid == 0x0a40 {
+    if mode == CorsairRoute::Session {
         for (route, property) in [(8, 0x13), (8, 0x12), (9, 0x12)] {
             let _ = exchange(
                 &channels,
@@ -426,9 +417,9 @@ fn corsair(infos: &[Interface]) -> Vec<Reading> {
             );
         }
     }
-    let routes: &[u8] = match i.pid {
-        0x0a3d | 0x0a62 => &[8, 9],
-        0x0a3e | 0x0a64 => &[9, 8],
+    let routes: &[u8] = match mode {
+        CorsairRoute::EightFirst => &[8, 9],
+        CorsairRoute::NineFirst => &[9, 8],
         _ => &[9],
     };
     for route in routes {
@@ -471,11 +462,6 @@ fn corsair(infos: &[Interface]) -> Vec<Reading> {
             .ok()
             .flatten()
                 == Some(1);
-        let name = match i.pid {
-            0x1b7f => "Corsair Dark Core RGB Pro SE",
-            0x0a64 | 0x0a62 => "Corsair Virtuoso RGB Wireless XT",
-            _ => "Corsair Virtuoso RGB Wireless SE",
-        };
         if let Some(s) = Sample::percent(level, charging) {
             return vec![reading(i, "device", name, s)];
         }
