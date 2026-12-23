@@ -13,6 +13,12 @@ BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 
 
 另根据留存协议资料重新实现罗技、雷蛇、ROG、赛睿、HyperX、海盗船及多种国产外设的接收器查询；设备结果逐台更新，新增型号尚未逐台实物验证。完整范围与限制见 [设备支持说明](SUPPORTED_DEVICES.md)，协议资料见 [协议目录](protocols/README.md)。
 
+## 设备包
+
+单个 EXE 自带默认设备库。已有协议的型号和匹配规则可通过 EXE 旁的 `devices/<厂商>/*.toml` 更新，无需重新编译。用 `BatterySentry.exe --check-devices` 离线校验，再从 Settings → Reload device packs 或 `BatterySentry.exe --reload-devices` 请求重载。重载失败保留正在使用的设备库。
+
+安装、添加型号、回滚和独立打包见 [设备包指南](docs/DEVICE_PACKS.md)。
+
 ## 界面
 
 - 主界面

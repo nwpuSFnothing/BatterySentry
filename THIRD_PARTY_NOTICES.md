@@ -1,6 +1,6 @@
 # 第三方资料与许可
 
-BatterySentry 的原创代码采用根目录 `LICENSE` 中的 MIT 许可。协议事实与型号资料集中保存在 `protocols/`；相关资料的来源和原有声明如下。
+BatterySentry 的原创代码采用根目录 `LICENSE` 中的 MIT 许可。协议参考资料保存在 `protocols/`，设备包 `devices/` 包含按厂商整理的型号及协议参数；相关资料的来源和原有声明如下。
 
 ## 资料来源
 
