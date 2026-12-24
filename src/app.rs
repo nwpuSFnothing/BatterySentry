@@ -11,7 +11,7 @@ use crate::{
     model::Reading,
     panel::{self, Panel},
     startup, taskbar,
-    theme::{Theme, rgb},
+    theme::Theme,
     tray,
     ui::types::{Control, Page},
     ui::{self, renderer::Renderer, widget::WidgetRenderer},

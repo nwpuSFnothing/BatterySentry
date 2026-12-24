@@ -1,4 +1,4 @@
-//! Direct2D/DirectWrite drawing presented through the color-keyed Explorer child DC.
+//! Direct2D/DirectWrite content for the layered taskbar window.
 pub use super::renderer::WidgetRenderer;
 use super::{devices::reading_status, renderer::Canvas};
 use crate::{model::Reading, theme::*, ui::types::Bounds};
@@ -13,8 +13,7 @@ pub fn content_changed(previous: &[Reading], next: &[Reading]) -> bool {
         })
 }
 
-pub fn paint_widget(c: &Canvas<'_>, readings: &[Reading], theme: Theme, key: u32) {
-    c.clear(key);
+pub fn paint_widget(c: &Canvas<'_>, readings: &[Reading], theme: Theme) {
     let half = c.height() / 2;
     let font = FONT_WIDGET.min(half - 2).max(8);
     let mut rows: Vec<_> = readings

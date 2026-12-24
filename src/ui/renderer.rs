@@ -14,9 +14,11 @@ use windows::{
 };
 use windows_numerics::Vector2;
 use windows_sys::Win32::{
-    Foundation::{HWND, RECT},
+    Foundation::{HWND, POINT, RECT, SIZE},
     Graphics::Gdi::*,
-    UI::WindowsAndMessaging::{GetClientRect, GetIconInfo, HICON, ICONINFO},
+    UI::WindowsAndMessaging::{
+        GetClientRect, GetIconInfo, HICON, ICONINFO, ULW_ALPHA, UpdateLayeredWindow,
+    },
 };
 
 struct Paint {
@@ -54,8 +56,22 @@ impl Buffer {
             if dc.is_null() {
                 return Err(crate::win::error("Create paint DC"));
             }
-            // Use the display DC so the bitmap keeps its color depth.
-            let bitmap = CreateCompatibleBitmap(target, width, height);
+            // A display-dependent bitmap can discard the alpha channel needed by ULW_ALPHA.
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = ptr::null_mut();
+            let bitmap =
+                CreateDIBSection(target, &info, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
             if bitmap.is_null() {
                 DeleteDC(dc);
                 return Err(crate::win::error("Create paint bitmap"));
@@ -684,8 +700,6 @@ mod tests {
             );
             assert!(!child.is_null());
             let _child = Window(child);
-            let key = theme::rgb(210, 210, 211);
-            assert_ne!(SetLayeredWindowAttributes(child, key, 255, LWA_COLORKEY), 0);
             let mut renderer = WidgetRenderer::default();
             for dpi in [96, 120, 144, 192] {
                 SetWindowPos(
@@ -700,12 +714,29 @@ mod tests {
                 InvalidateRect(child, ptr::null(), 0);
                 renderer
                     .paint(child, dpi as u32, |c| {
-                        widget::paint_widget(c, &readings, theme::Theme::LIGHT, key);
+                        widget::paint_widget(c, &readings, theme::Theme::LIGHT);
                     })
                     .unwrap();
                 let buffer = renderer.buffer.as_ref().unwrap();
-                assert_eq!(GetPixel(buffer.dc, 0, 0), key);
-                assert_eq!(GetPixel(buffer.dc, 190 * dpi / 96, 21 * dpi / 96), key);
+                // Alpha zero would route clicks between glyphs to Explorer.
+                GdiFlush();
+                let mut dib = DIBSECTION::default();
+                assert_ne!(
+                    GetObjectW(
+                        buffer.bitmap,
+                        size_of::<DIBSECTION>() as i32,
+                        (&mut dib as *mut DIBSECTION).cast()
+                    ),
+                    0
+                );
+                assert!(!dib.dsBm.bmBits.is_null());
+                let pixels = std::slice::from_raw_parts(
+                    dib.dsBm.bmBits.cast::<u32>(),
+                    (buffer.width * buffer.height) as usize,
+                );
+                assert_eq!(pixels[0] >> 24, 1);
+                assert!(pixels.iter().all(|p| p >> 24 > 0));
+                assert!(pixels.iter().any(|p| p >> 24 > 128));
                 assert!(
                     !renderer
                         .factories
@@ -758,7 +789,7 @@ mod tests {
     }
 }
 
-// The Explorer child keeps its color-keyed HWND and one-to-one DC presentation.
+// Present a premultiplied bitmap to the layered taskbar window without scaling.
 // All text and geometry use the same DirectWrite/Direct2D Canvas as the panel.
 struct DcDevice {
     target: ID2D1DCRenderTarget,
@@ -819,7 +850,7 @@ impl WidgetRenderer {
                 }
                 return Err(io::Error::other(error));
             }
-            // SAFETY: DPI is applied once by Direct2D; grayscale avoids color-key text fringes.
+            // SAFETY: DPI is applied once by Direct2D; grayscale supports alpha blending.
             unsafe {
                 device.target.SetDpi(dpi.max(96) as f32, dpi.max(96) as f32);
                 device
@@ -829,6 +860,12 @@ impl WidgetRenderer {
                     .target
                     .SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                 device.target.BeginDraw();
+                // Windows skips fully transparent layered pixels in mouse hit tests.
+                // The smallest nonzero alpha keeps all gaps clickable without a visible panel.
+                device.target.Clear(Some(&D2D1_COLOR_F {
+                    a: 1.0 / 255.0,
+                    ..Default::default()
+                }));
             }
             let canvas = Canvas {
                 target: &device.target,
@@ -852,18 +889,28 @@ impl WidgetRenderer {
                 }
                 return Err(io::Error::other(error));
             }
-            // SAFETY: only presents the finished bitmap, without GDI text, geometry or scaling.
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            // SAFETY: the DC owns a live 32-bit DIB of this size. Null destination
+            // position keeps the child or fallback window at its current location.
             if unsafe {
-                BitBlt(
-                    paint.dc,
-                    0,
-                    0,
-                    bounds.right,
-                    bounds.bottom,
+                UpdateLayeredWindow(
+                    hwnd,
+                    ptr::null_mut(),
+                    ptr::null(),
+                    &SIZE {
+                        cx: bounds.right,
+                        cy: bounds.bottom,
+                    },
                     buffer.dc,
+                    &POINT::default(),
                     0,
-                    0,
-                    SRCCOPY,
+                    &blend,
+                    ULW_ALPHA,
                 )
             } == 0
             {
@@ -887,7 +934,7 @@ impl WidgetRenderer {
                     r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                     pixelFormat: D2D1_PIXEL_FORMAT {
                         format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
                     },
                     ..Default::default()
                 })?;

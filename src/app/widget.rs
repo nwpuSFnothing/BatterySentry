@@ -3,7 +3,7 @@ pub(super) struct WidgetState {
     pub(super) renderer: WidgetRenderer,
     pub(super) window: HWND,
     pub(super) parent: HWND,
-    pub(super) key: u32,
+    light: bool,
     pub(super) tracker: Option<taskbar::Tracker>,
     pub(super) busy: bool,
     pub(super) again: bool,
@@ -20,7 +20,7 @@ impl Default for WidgetState {
             renderer: WidgetRenderer::default(),
             window: ptr::null_mut(),
             parent: ptr::null_mut(),
-            key: 0,
+            light: false,
             tracker: None,
             busy: false,
             again: false,
@@ -250,17 +250,9 @@ impl App {
                 self.widget.parent = parent;
                 created = true;
             }
-            let key = taskbar_key();
-            let theme_changed = key != self.widget.key;
-            if created || theme_changed {
-                if SetLayeredWindowAttributes(self.widget.window, key, 255, LWA_COLORKEY) == 0 {
-                    self.widget.status = error("Set taskbar display transparency").to_string();
-                    self.destroy_widget();
-                    self.layout_failed();
-                    return;
-                }
-                self.widget.key = key;
-            }
+            let light = light_taskbar();
+            let theme_changed = light != self.widget.light;
+            self.widget.light = light;
             let child = GetParent(self.widget.window) == parent
                 && GetWindowLongPtrW(self.widget.window, GWL_STYLE) as u32 & WS_CHILD != 0;
             let desired = RECT {
@@ -318,10 +310,13 @@ impl App {
         } else {
             Theme::DARK
         };
-        let key = taskbar_key();
-        let _ = self.widget.renderer.paint(hwnd, self.widget.dpi, |c| {
-            ui::widget::paint_widget(c, readings, theme, key);
-        });
+        if let Err(error) = self.widget.renderer.paint(hwnd, self.widget.dpi, |c| {
+            ui::widget::paint_widget(c, readings, theme);
+        }) {
+            self.widget.status = error.to_string();
+            self.destroy_widget();
+            self.layout_failed();
+        }
     }
 }
 fn light_taskbar() -> bool {
@@ -340,13 +335,5 @@ fn light_taskbar() -> bool {
             &mut len,
         ) == 0
             && value != 0
-    }
-}
-
-fn taskbar_key() -> u32 {
-    if light_taskbar() {
-        rgb(210, 210, 211)
-    } else {
-        rgb(40, 40, 41)
     }
 }
