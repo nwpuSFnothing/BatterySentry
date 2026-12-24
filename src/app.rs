@@ -559,15 +559,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 app.hide_panel();
                 return 0;
             }
-            WM_LBUTTONUP if hwnd == app.widget.window => {
-                app.refresh();
+            WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_TIMER
+                if hwnd == app.widget.window =>
+            {
+                app.widget_click(msg, wp);
                 return 0;
             }
             WM_RBUTTONUP if hwnd == app.widget.window => {
-                app.open_panel();
-                return 0;
-            }
-            WM_LBUTTONDBLCLK if hwnd == app.widget.window => {
                 app.open_panel();
                 return 0;
             }

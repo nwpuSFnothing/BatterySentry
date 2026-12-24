@@ -1,5 +1,42 @@
 use super::*;
+
+// Timer IDs are local to the widget HWND, not the hidden host.
+const CLICK_TIMER: usize = 1;
+
+#[derive(Default, PartialEq)]
+enum Click {
+    #[default]
+    Idle,
+    Pressed,
+    Waiting,
+}
+
+#[derive(Debug, PartialEq)]
+enum Action {
+    None,
+    Defer,
+    Refresh,
+    Toggle,
+}
+
+impl Click {
+    fn handle(&mut self, message: u32) -> Action {
+        // Windows sends DOWN, UP, DBLCLK, UP. The final UP has no matching
+        // ordinary DOWN and must not schedule another refresh.
+        let (next, action) = match message {
+            WM_LBUTTONDOWN => (Self::Pressed, Action::None),
+            WM_LBUTTONUP if *self == Self::Pressed => (Self::Waiting, Action::Defer),
+            WM_LBUTTONDBLCLK => (Self::Idle, Action::Toggle),
+            WM_TIMER if *self == Self::Waiting => (Self::Idle, Action::Refresh),
+            _ => return Action::None,
+        };
+        *self = next;
+        action
+    }
+}
+
 pub(super) struct WidgetState {
+    click: Click,
     pub(super) renderer: WidgetRenderer,
     pub(super) window: HWND,
     pub(super) parent: HWND,
@@ -17,6 +54,7 @@ pub(super) struct WidgetState {
 impl Default for WidgetState {
     fn default() -> Self {
         Self {
+            click: Click::Idle,
             renderer: WidgetRenderer::default(),
             window: ptr::null_mut(),
             parent: ptr::null_mut(),
@@ -34,6 +72,39 @@ impl Default for WidgetState {
     }
 }
 impl App {
+    pub(super) fn widget_click(&mut self, msg: u32, wp: usize) {
+        if msg == WM_TIMER && wp != CLICK_TIMER {
+            return;
+        }
+        let hwnd = self.widget.window;
+        // SAFETY: called only for the live widget HWND on the UI thread. The
+        // timer posts messages to this window and has no callback or payload.
+        unsafe {
+            if matches!(msg, WM_LBUTTONDBLCLK | WM_TIMER | WM_LBUTTONDOWN) {
+                KillTimer(hwnd, CLICK_TIMER);
+            }
+            match self.widget.click.handle(msg) {
+                Action::None => {}
+                Action::Defer => {
+                    if SetTimer(hwnd, CLICK_TIMER, GetDoubleClickTime(), None) == 0 {
+                        self.widget.click = Click::Idle;
+                        self.refresh();
+                    }
+                }
+                Action::Refresh => self.refresh(),
+                Action::Toggle => {
+                    if !self.panel.is_null()
+                        && IsWindowVisible(self.panel) != 0
+                        && IsIconic(self.panel) == 0
+                    {
+                        self.hide_panel();
+                    } else {
+                        self.open_panel();
+                    }
+                }
+            }
+        }
+    }
     pub(super) fn layout_failed(&mut self) {
         self.widget.alignment.reset();
         // SAFETY: the host and this one-shot alignment timer belong to the UI thread.
@@ -60,11 +131,13 @@ impl App {
         }
     }
     pub(super) fn destroy_widget(&mut self) {
+        self.widget.click = Click::Idle;
         self.widget.alignment.reset();
         // SAFETY: handle is owned by this UI thread. Explorer may already have
         // destroyed the child, so validate it before any destruction attempt.
         unsafe {
             if !self.widget.window.is_null() && IsWindow(self.widget.window) != 0 {
+                KillTimer(self.widget.window, CLICK_TIMER);
                 DestroyWindow(self.widget.window);
             }
         }
@@ -335,5 +408,31 @@ fn light_taskbar() -> bool {
             &mut len,
         ) == 0
             && value != 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn double_click_toggles_once_without_refreshing() {
+        let mut click = Click::default();
+        for _ in 0..2 {
+            assert_eq!(click.handle(WM_LBUTTONDOWN), Action::None);
+            assert_eq!(click.handle(WM_LBUTTONUP), Action::Defer);
+            assert_eq!(click.handle(WM_LBUTTONDBLCLK), Action::Toggle);
+            assert_eq!(click.handle(WM_LBUTTONUP), Action::None);
+            assert_eq!(click.handle(WM_TIMER), Action::None);
+        }
+    }
+
+    #[test]
+    fn single_click_refreshes_only_once_after_timeout() {
+        let mut click = Click::default();
+        assert_eq!(click.handle(WM_LBUTTONDOWN), Action::None);
+        assert_eq!(click.handle(WM_LBUTTONUP), Action::Defer);
+        assert_eq!(click.handle(WM_TIMER), Action::Refresh);
+        assert_eq!(click.handle(WM_TIMER), Action::None);
     }
 }
