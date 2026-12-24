@@ -25,7 +25,7 @@ BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 
 
 ## 开发方向
 
-下一阶段先分段测量 ATK 与 AULA 的电量、充电及型号查询，再评估缓存和重试策略。后续依次验证后台功耗、Windows 兼容性、设备库维护和发布条件。关注长期资源泄漏，不以压低常驻内存为优化目标。具体进度和未测项以[开发计划](docs/plans/architecture-v1.2.md)为准。
+接下来优先完善设备库维护和独立打包，再进行发布前检查。通信、功耗和系统兼容性问题按实际反馈处理。详见[开发计划](docs/plans/architecture-v1.2.md)。
 
 ## 项目目录
 
