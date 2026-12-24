@@ -1,4 +1,6 @@
-# A 批验证记录
+# A 批验证记录（历史基线）
+
+以下数据和 CLI 参数顺序只描述 A 阶段构建，不代表设备包接入后的版本。当前实现见[设计说明](../ARCHITECTURE.md)，最新任务见[开发计划](architecture-v1.2.md)。
 
 ## A01 · 基线
 
@@ -14,4 +16,4 @@ PowerShell Stopwatch 顺序执行三次 `--once`，计入启动和输出收集�
 - A06–A07：核对刷新状态转换、通道唤醒及停止顺序。Release 后台启动后分别在 120 ms 和 6500 ms 请求退出，退出码均为 0；第二次运行中重复打开，第二进程正常退出、原进程仍存活。未插桩确认请求瞬间是否正在执行 HID I/O。
 - A08：Release 537088 字节（比基线增加 1024 字节）。分离 CLI 前后 --help、--licenses、--list 输出一致；混合参数验证 licenses > help > list > once。--once 退出正常，ATK 33%，AULA 曾无响应，重试后识别为 F87 Pro 80%，与基线观察相符。未模拟 CLI 的系统枚举失败。未改动 HID 传输、协议字节、超时、配置或任务栏定位算法。
 
-A 批完成后暂停，后续阶段需另行确认。
+A 批已完成评审，后续结果见 [B–E 验证记录](architecture-be-results.md) 和 [F 阶段验收](device-packs-acceptance.md)。

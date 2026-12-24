@@ -1,5 +1,7 @@
 # BatterySentry
 
+[当前设计](docs/ARCHITECTURE.md) · [开发计划与验收状态](docs/plans/architecture-v1.2.md) · [设备支持](SUPPORTED_DEVICES.md) · [设备包维护](docs/DEVICE_PACKS.md)
+
 ## 功能
 
 BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 无线外设电量工具，可在任务栏和设备面板显示电量及充电状态，支持手动与定时刷新、历史读数缓存、开机自启、托盘图标开关、窗口缩放和设备列表滚动。
@@ -20,6 +22,10 @@ BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 
 单个 EXE 自带默认设备库。已有协议的型号和匹配规则可通过 EXE 旁的 `devices/<厂商>/*.toml` 更新，无需重新编译。用 `BatterySentry.exe --check-devices` 离线校验，再从主窗口底部的 ⚙ Settings → Reload device packs 或 `BatterySentry.exe --reload-devices` 请求重载。重载失败保留正在使用的设备库。
 
 安装、添加型号、回滚和独立打包见 [设备包指南](docs/DEVICE_PACKS.md)。
+
+## 开发方向
+
+下一阶段先分段测量 ATK 与 AULA 的电量、充电及型号查询，再评估缓存和重试策略。后续依次验证后台功耗、Windows 兼容性、设备库维护和发布条件。关注长期资源泄漏，不以压低常驻内存为优化目标。具体进度和未测项以[开发计划](docs/plans/architecture-v1.2.md)为准。
 
 ## 项目目录
 
@@ -48,6 +54,8 @@ cargo build --release --locked
 构建产物位于 `target/release/BatterySentry.exe`。启动时只从 **EXE 所在目录** 读取外部 `devices/`，不从当前工作目录读取。将 EXE 复制到项目根目录后，仓库中的 `devices/` 就会作为外部包加载；只复制 EXE 到空目录则使用内置库。
 
 ## 界面
+
+以下为历史截图。当前设置入口在主窗口底部的 **⚙ Settings**，任务栏电量区支持双击显示或隐藏主窗口。
 
 - 主界面
 

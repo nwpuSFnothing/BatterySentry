@@ -2,6 +2,12 @@
 
 从支持 `--check-devices` 的版本开始，EXE 自带一份可独立运行的数据库。外部包只需写新增或覆盖的条目。支持范围取决于 EXE 已实现的协议，不能用 TOML 引入新报文算法。
 
+## 当前版本边界
+
+当前按文件读取 `schema_version` 与 `pack_version`，没有统一数据库版本，也不读取根目录 `manifest.toml`。设置页可查看加载状态、外部文件数并手动重载。统一清单、最低程序版本、规则统计和打开目录按钮属于开发计划 J02–J03 的评估项，不是现有功能。设备包不能改变任务栏交互、执行脚本或自行联网更新。
+
+设备资料的来源及许可见源码或独立压缩包根目录的 `THIRD_PARTY_NOTICES.md`。源码中的 `docs/ARCHITECTURE.md` 和 `docs/plans/architecture-v1.2.md` 分别说明当前设计和后续计划。
+
 ## 安装、验证和撤销
 
 1. 只使用可信来源。先解压到临时目录，保留包内的许可文件。验证时传入 **devices 目录**，不是 ZIP 或某个厂商目录：
@@ -69,10 +75,10 @@ name = "AULA F87 Pro"
 
 ## 独立打包（维护者）
 
-在仓库根目录，使用支持目标模板的现有 EXE 和 PowerShell 7。无需为打包重新构建 EXE：
+在仓库根目录，使用支持目标模板的现有 EXE 和 PowerShell 7。示例采用默认 Release 构建路径，也可把 `-Exe` 换成已验证的 EXE 路径。仅打包数据时无需重新编译：
 
 ```powershell
-pwsh -File scripts/package-devices.ps1 -Exe .\target\device-packs\release\BatterySentry.exe -Output .\dist\devices-schema1.zip
+pwsh -File scripts/package-devices.ps1 -Exe .\target\release\BatterySentry.exe -Output .\dist\devices-schema1.zip
 ```
 
 脚本复制厂商 TOML 和文档、许可到临时目录，验证后创建新 ZIP 并输出 SHA-256，不覆盖已有 ZIP，也不发布。发布前应使用目标最低支持版本再次检查；同一 schema 的较旧 EXE 可能尚未实现新增模板。新构建通过 `build.rs` 把同一份 `devices/` 嵌入 EXE，`protocols/*.csv` 仅用作历史参考或回归测试。
