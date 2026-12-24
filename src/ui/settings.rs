@@ -3,7 +3,15 @@ use super::*;
 impl View<'_> {
     pub(super) fn paint_settings(&self, c: &Canvas<'_>) {
         for (control, label, amount) in [
-            (Control::Startup, "Launch at sign-in", self.ui.switch),
+            (
+                Control::Startup,
+                if self.ui.startup_unavailable {
+                    "Launch at sign-in · unavailable"
+                } else {
+                    "Launch at sign-in"
+                },
+                self.ui.switch,
+            ),
             (Control::Tray, "Show tray icon", self.ui.tray_switch),
         ] {
             let b = self.ui.bounds(control);

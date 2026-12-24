@@ -135,7 +135,8 @@ struct App {
 impl App {
     fn new() -> Self {
         let cfg = Config::load();
-        let startup = startup::enabled();
+        // Read Task Scheduler only when the Settings page is actually displayed.
+        let startup = false;
         let mut ui = Panel::new(cfg.window_width, cfg.window_height, startup);
         ui.tray_target = cfg.show_tray_icon;
         ui.tray_switch = if cfg.show_tray_icon { 1.0 } else { 0.0 };
@@ -243,7 +244,20 @@ impl App {
         }
         self.invalidate();
     }
+    fn sync_startup(&mut self) {
+        match startup::enabled() {
+            Ok(enabled) => {
+                self.startup = enabled;
+                self.ui.switch = if enabled { 1.0 } else { 0.0 };
+                self.ui.startup_unavailable = false;
+            }
+            Err(_) => self.ui.startup_unavailable = true,
+        }
+    }
     fn show_page(&mut self, page: Page) {
+        if page == Page::Settings {
+            self.sync_startup();
+        }
         self.ui.show_page(page);
         self.fit_panel();
         self.invalidate();
@@ -355,7 +369,6 @@ impl App {
         }
         // SAFETY: panel allocation and HWND mutations all run on this thread.
         unsafe {
-            self.startup = startup::enabled();
             self.update_animation_setting();
             if self.panel.is_null() {
                 let hinst = GetModuleHandleW(ptr::null());
@@ -771,8 +784,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 DestroyWindow(hwnd);
                 return 0;
             }
-            WM_ACTIVATE if wp & 0xffff != WA_INACTIVE as usize => {
-                app.startup = startup::enabled();
+            WM_ACTIVATE if hwnd == app.panel && wp & 0xffff != WA_INACTIVE as usize => {
+                if app.ui.page == Page::Settings {
+                    app.sync_startup();
+                }
                 app.invalidate();
             }
             WM_ACTIVATE if hwnd == app.panel => {

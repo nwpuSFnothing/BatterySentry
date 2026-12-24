@@ -9,13 +9,17 @@ impl App {
                     ShowWindow(self.panel, SW_MINIMIZE);
                 }
             }
-            Control::Startup => {
-                if let Err(e) = startup::set_enabled(!self.startup) {
-                    show_error(&e.to_string());
+            Control::Startup => match startup::toggle() {
+                Ok(enabled) => {
+                    self.startup = enabled;
+                    self.ui.startup_unavailable = false;
+                    self.animate();
                 }
-                self.startup = startup::enabled();
-                self.animate();
-            }
+                Err(e) => {
+                    self.sync_startup();
+                    show_error(&format!("Could not change Launch at sign-in.\n{e}"));
+                }
+            },
             Control::Tray => {
                 let next = Config {
                     show_tray_icon: !self.cfg.show_tray_icon,

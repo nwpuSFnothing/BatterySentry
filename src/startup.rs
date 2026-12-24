@@ -1,10 +1,16 @@
-//! Startup-folder shortcut. Ordinary state checks never repair user settings.
-use std::{io, path::PathBuf, ptr};
+//! Current-user Task Scheduler startup. Only migrate our own enabled legacy link.
+mod task;
+use std::{
+    io,
+    path::{Path, PathBuf},
+    ptr,
+};
+use task::Scheduler;
 use windows::{
     Win32::{
         System::Com::{
             CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-            CoTaskMemFree, CoUninitialize, IPersistFile,
+            CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ,
         },
         UI::Shell::{
             FOLDERID_Startup, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink,
@@ -13,149 +19,189 @@ use windows::{
     core::{Interface, PCWSTR},
 };
 use windows_sys::Win32::System::Registry::*;
-fn path() -> io::Result<PathBuf> {
-    // SAFETY: known folder GUID; returned allocation is copied then freed.
-    unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_Startup, KF_FLAG_DEFAULT, None)
-            .map_err(io::Error::other)?;
-        let value = p.to_string().map_err(io::Error::other);
-        CoTaskMemFree(Some(p.0.cast()));
-        Ok(PathBuf::from(value?).join("BatterySentry.lnk"))
+
+const ARGUMENT: &str = "--background";
+const LINK: &str = "BatterySentry.lnk";
+
+struct Com;
+impl Com {
+    fn init() -> io::Result<Self> {
+        // SAFETY: an apartment is acquired on this thread and balanced by Drop.
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        }
+        Ok(Self)
     }
 }
-pub fn enabled() -> bool {
-    let Ok(path) = path() else {
-        return false;
-    };
-    if !path.is_file() {
-        return false;
+impl Drop for Com {
+    fn drop(&mut self) {
+        // SAFETY: all local COM objects have already been released on this thread.
+        unsafe { CoUninitialize() };
     }
-    // SAFETY: valid registry strings and byte output buffer; no writes.
+}
+
+fn legacy_path() -> io::Result<PathBuf> {
+    // SAFETY: the returned allocation is copied and freed even on conversion failure.
     unsafe {
-        let key = crate::win::wide(
-            r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder",
-        );
-        let name = crate::win::wide("BatterySentry.lnk");
+        let p = SHGetKnownFolderPath(&FOLDERID_Startup, KF_FLAG_DEFAULT, None)?;
+        let value = p.to_string();
+        CoTaskMemFree(Some(p.0.cast()));
+        Ok(PathBuf::from(value.map_err(io::Error::other)?).join(LINK))
+    }
+}
+
+fn approved() -> bool {
+    // SAFETY: fixed, read-only registry value and a bounded output buffer.
+    unsafe {
         let mut data = [0u8; 12];
         let mut len = data.len() as u32;
         let status = RegGetValueW(
             HKEY_CURRENT_USER,
-            key.as_ptr(),
-            name.as_ptr(),
+            crate::win::wide(
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder",
+            )
+            .as_ptr(),
+            crate::win::wide(LINK).as_ptr(),
             RRF_RT_REG_BINARY,
             ptr::null_mut(),
             data.as_mut_ptr().cast(),
             &mut len,
         );
-        status != 0 || len == 0 || !matches!(data[0], 3 | 7)
+        legacy_enabled(status, &data[..(len as usize).min(data.len())])
     }
 }
-struct Com;
-impl Drop for Com {
-    fn drop(&mut self) {
-        // SAFETY: paired with successful CoInitializeEx on this thread.
-        unsafe { CoUninitialize() };
+
+fn legacy_enabled(status: u32, data: &[u8]) -> bool {
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
+    };
+    // No Explorer override means enabled. Never auto-enable an unknown state.
+    matches!(status, ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND)
+        || (status == ERROR_SUCCESS && matches!(data.first(), Some(2 | 6)))
+}
+
+fn owns_link(path: &Path, exe: &Path) -> io::Result<bool> {
+    if !path.try_exists()? {
+        return Ok(false);
+    }
+    // SAFETY: the caller holds an initialized apartment. The link is read only,
+    // never resolved or executed, and both output buffers have explicit bounds.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        let persist: IPersistFile = link.cast()?;
+        persist.Load(
+            PCWSTR(crate::win::wide(&path.to_string_lossy()).as_ptr()),
+            STGM_READ,
+        )?;
+        let mut args = [0u16; 256];
+        link.GetArguments(&mut args)?;
+        let mut target = vec![0u16; 32768];
+        link.GetPath(&mut target, ptr::null_mut(), 0)?;
+        let text =
+            |v: &[u16]| String::from_utf16_lossy(v.split(|c| *c == 0).next().unwrap_or_default());
+        Ok(text(&args) == ARGUMENT && Path::new(&text(&target)) == exe)
     }
 }
-pub fn set_enabled(enable: bool) -> io::Result<()> {
-    let path = path()?;
-    if !enable {
-        if path.exists() {
-            std::fs::remove_file(path)?;
-        }
+
+/// Run once in the GUI instance, never from a CLI query or a settings read.
+pub fn migrate() -> io::Result<()> {
+    let link = legacy_path()?;
+    if !link.try_exists()? || !approved() {
         return Ok(());
     }
-    create_shortcut(&path, &std::env::current_exe()?)?;
-    // SAFETY: explicit user enable clears the disabled record with a valid key handle.
-    unsafe {
-        let name = crate::win::wide(
-            r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder",
-        );
-        let mut key = ptr::null_mut();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, name.as_ptr(), 0, KEY_SET_VALUE, &mut key) == 0 {
-            let status = RegDeleteValueW(key, crate::win::wide("BatterySentry.lnk").as_ptr());
-            RegCloseKey(key);
-            if status != 0 && status != 2 {
-                return Err(io::Error::from_raw_os_error(status as i32));
-            }
+    let _com = Com::init()?;
+    let exe = std::env::current_exe()?;
+    if owns_link(&link, &exe)? {
+        let scheduler = Scheduler::connect()?;
+        let previous = scheduler.status(&exe)?;
+        if previous != Some(false) {
+            enable(&scheduler, &exe, &link, previous)?;
         }
-    }
-    if !enabled() {
-        return Err(io::Error::other(
-            "Windows still reports startup as disabled",
-        ));
     }
     Ok(())
 }
 
-fn create_shortcut(path: &std::path::Path, exe: &std::path::Path) -> io::Result<()> {
-    // SAFETY: COM interfaces used only on initialized thread; UTF-16 arguments
-    // live through each call and windows bindings release owned COM references.
-    unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED)
-            .ok()
-            .map_err(io::Error::other)?;
-        let _com = Com;
-        let link: IShellLinkW =
-            CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(io::Error::other)?;
-        link.SetPath(PCWSTR(crate::win::wide(&exe.to_string_lossy()).as_ptr()))
-            .map_err(io::Error::other)?;
-        link.SetArguments(PCWSTR(crate::win::wide("--background").as_ptr()))
-            .map_err(io::Error::other)?;
-        if let Some(parent) = exe.parent() {
-            link.SetWorkingDirectory(PCWSTR(crate::win::wide(&parent.to_string_lossy()).as_ptr()))
-                .map_err(io::Error::other)?;
-        }
-        link.SetDescription(PCWSTR(
-            crate::win::wide("BatterySentry - wireless peripheral batteries").as_ptr(),
-        ))
-        .map_err(io::Error::other)?;
-        let persist: IPersistFile = link.cast().map_err(io::Error::other)?;
-        persist
-            .Save(
-                PCWSTR(crate::win::wide(&path.to_string_lossy()).as_ptr()),
-                true,
-            )
-            .map_err(io::Error::other)?;
+fn enable(
+    scheduler: &Scheduler,
+    exe: &Path,
+    link: &Path,
+    previous: Option<bool>,
+) -> io::Result<()> {
+    if previous != Some(true) {
+        scheduler.register(exe, previous.is_some())?;
+    }
+    if scheduler.status(exe)? != Some(true) {
+        return Err(io::Error::other("Windows did not enable the sign-in task"));
+    }
+    if owns_link(link, exe)? {
+        std::fs::remove_file(link)?;
     }
     Ok(())
+}
+
+pub fn enabled() -> io::Result<bool> {
+    let _com = Com::init()?;
+    let exe = std::env::current_exe()?;
+    Ok(Scheduler::connect()?.status(&exe)? == Some(true)
+        || (approved() && owns_link(&legacy_path()?, &exe)?))
+}
+
+pub fn toggle() -> io::Result<bool> {
+    let _com = Com::init()?;
+    let exe = std::env::current_exe()?;
+    let link = legacy_path()?;
+    let scheduler = Scheduler::connect()?;
+    let previous = scheduler.status(&exe)?;
+    let legacy = owns_link(&link, &exe)?;
+    if previous == Some(true) || (legacy && approved()) {
+        scheduler.remove(&exe)?;
+        if legacy {
+            std::fs::remove_file(link)?;
+        }
+        Ok(false)
+    } else {
+        enable(&scheduler, &exe, &link, previous)?;
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn shortcut_has_background_argument_and_correct_target() {
-        let path =
-            std::env::temp_dir().join(format!("BatterySentry-test-{}.lnk", std::process::id()));
-        let exe = std::env::current_exe().expect("test executable");
-        create_shortcut(&path, &exe).expect("create test shortcut");
-        // SAFETY: COM initialized on this thread; shortcut is loaded into an owned
-        // interface and copied into bounded output buffers before uninitializing.
-        unsafe {
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED)
-                .ok()
-                .expect("COM initialization");
-            let _com = Com;
-            let link: IShellLinkW =
-                CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).expect("ShellLink");
-            let persist: IPersistFile = link.cast().expect("IPersistFile");
-            persist
-                .Load(
-                    PCWSTR(crate::win::wide(&path.to_string_lossy()).as_ptr()),
-                    windows::Win32::System::Com::STGM_READ,
-                )
-                .expect("load shortcut");
-            let mut args = [0u16; 256];
-            link.GetArguments(&mut args).expect("shortcut arguments");
-            let len = args.iter().position(|c| *c == 0).unwrap_or(args.len());
-            assert_eq!(String::from_utf16_lossy(&args[..len]), "--background");
-            let mut target = [0u16; 1024];
-            link.GetPath(&mut target, ptr::null_mut(), 0)
-                .expect("shortcut target");
-            let len = target.iter().position(|c| *c == 0).unwrap_or(target.len());
-            assert_eq!(PathBuf::from(String::from_utf16_lossy(&target[..len])), exe);
+    fn migration_respects_disabled_and_unreadable_entries() {
+        assert!(legacy_enabled(2, &[]));
+        assert!(legacy_enabled(0, &[2]));
+        assert!(legacy_enabled(0, &[6]));
+        for state in [0, 3, 7, 255] {
+            assert!(!legacy_enabled(0, &[state]));
         }
-        std::fs::remove_file(path).expect("remove test shortcut");
+        assert!(!legacy_enabled(5, &[2]));
+        assert!(!legacy_enabled(0, &[]));
+    }
+
+    #[test]
+    fn migration_matches_only_the_background_shortcut_for_this_exe() -> io::Result<()> {
+        let _com = Com::init()?;
+        let path =
+            std::env::temp_dir().join(format!("BatterySentry-legacy-{}.lnk", std::process::id()));
+        let exe = std::env::current_exe()?;
+        // SAFETY: create a temporary shortcut outside Startup in this apartment.
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            link.SetPath(PCWSTR(crate::win::wide(&exe.to_string_lossy()).as_ptr()))?;
+            let persist: IPersistFile = link.cast()?;
+            for arg in ["--once", ARGUMENT] {
+                link.SetArguments(PCWSTR(crate::win::wide(arg).as_ptr()))?;
+                persist.Save(
+                    PCWSTR(crate::win::wide(&path.to_string_lossy()).as_ptr()),
+                    true,
+                )?;
+                assert_eq!(owns_link(&path, &exe)?, arg == ARGUMENT);
+                assert!(!owns_link(&path, Path::new(r"C:\other.exe"))?);
+            }
+        }
+        std::fs::remove_file(path)
     }
 }

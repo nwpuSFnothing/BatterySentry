@@ -35,6 +35,9 @@ pub fn run(args: &[String]) -> io::Result<()> {
             }
             return Ok(());
         }
+        if let Err(error) = startup::migrate() {
+            eprintln!("Could not migrate sign-in shortcut: {error}");
+        }
         let hinst = GetModuleHandleW(ptr::null());
         for class in [CLASS, PANEL_CLASS, taskbar::WIDGET_CLASS] {
             let class_name = wide(class);
