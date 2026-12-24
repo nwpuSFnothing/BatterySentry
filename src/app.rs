@@ -120,6 +120,7 @@ struct App {
     worker: Option<Worker>,
     readings: Vec<Reading>,
     cfg: Config,
+    saved_cfg: Config,
     renderer: Renderer,
     widget: widget::WidgetState,
     refresh_state: RefreshState,
@@ -145,6 +146,7 @@ impl App {
             worker: None,
             readings: Vec::new(),
             cfg,
+            saved_cfg: cfg,
             renderer: Renderer::default(),
             widget: widget::WidgetState::default(),
             refresh_state: RefreshState::default(),
@@ -300,7 +302,7 @@ impl App {
     fn save_panel_size(&mut self) {
         self.cfg.window_width = self.ui.width.clamp(panel::MIN_WIDTH, 4096);
         self.cfg.window_height = self.ui.height.clamp(panel::MIN_HEIGHT, 4096);
-        if let Err(e) = self.cfg.save() {
+        if let Err(e) = self.cfg.save_if_changed(&mut self.saved_cfg) {
             self.scan_error = format!("Could not save window size: {e}");
         }
     }

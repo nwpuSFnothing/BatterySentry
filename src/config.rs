@@ -1,7 +1,7 @@
 use crate::theme::{DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH};
 use std::{fs, io, path::PathBuf};
 pub const INTERVALS: [u32; 6] = [30, 60, 120, 300, 600, 1800];
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
     pub interval: u32,
     pub window_width: i32,
@@ -78,7 +78,22 @@ impl Config {
             .map(|s| Self::parse(&s))
             .unwrap_or_default()
     }
-    pub fn save(self) -> io::Result<()> {
+    /// Keep the persisted snapshot separate from live, auto-sized window geometry.
+    pub fn save_if_changed(self, saved: &mut Self) -> io::Result<()> {
+        self.persist_with(saved, Self::save)
+    }
+    fn persist_with(
+        self,
+        saved: &mut Self,
+        write: impl FnOnce(Self) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if self != *saved {
+            write(self)?;
+            *saved = self;
+        }
+        Ok(())
+    }
+    fn save(self) -> io::Result<()> {
         let path = path()?;
         fs::create_dir_all(path.parent().expect("config parent"))?;
         let temp = path.with_extension("tmp");
@@ -111,6 +126,35 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unchanged_settings_skip_writes_and_failed_changes_can_retry() {
+        let initial = Config::default();
+        let mut saved = initial;
+        let changed = Config {
+            window_size_manual: true,
+            ..initial
+        };
+        initial
+            .persist_with(&mut saved, |_| panic!("unchanged"))
+            .unwrap();
+        assert!(
+            changed
+                .persist_with(&mut saved, |_| Err(io::Error::other("disk full")))
+                .is_err()
+        );
+        assert_eq!(saved, initial);
+        changed
+            .persist_with(&mut saved, |value| {
+                assert_eq!(value, changed);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(saved, changed);
+        changed
+            .persist_with(&mut saved, |_| panic!("duplicate"))
+            .unwrap();
+    }
+
     #[test]
     fn settings_validate_intervals() {
         assert!(Config::parse("interval=60").show_tray_icon);

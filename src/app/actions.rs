@@ -32,7 +32,7 @@ impl App {
                 } else {
                     tray.hide();
                 }
-                if let Err(e) = next.save() {
+                if let Err(e) = next.save_if_changed(&mut self.saved_cfg) {
                     if self.cfg.show_tray_icon {
                         let _ = tray.show();
                     } else {
@@ -51,7 +51,7 @@ impl App {
                         interval: *interval,
                         ..self.cfg
                     };
-                    if let Err(e) = next.save() {
+                    if let Err(e) = next.save_if_changed(&mut self.saved_cfg) {
                         show_error(&e.to_string());
                         return;
                     }
@@ -73,7 +73,6 @@ impl App {
                 }
             }
             Control::Exit => {
-                self.save_panel_size();
                 // SAFETY: asynchronous exit message, with no pointer payload.
                 unsafe {
                     PostMessageW(self.host, WM_EXIT, 0, 0);
