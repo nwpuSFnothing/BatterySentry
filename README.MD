@@ -8,6 +8,12 @@ BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 
 
 任务栏电量组件的整个矩形区域都可以操作，包括设备名称、电量数字和行间空白。双击显示或隐藏主窗口，最小化时双击恢复。单击在系统双击判定时间结束后刷新一次，右击打开主窗口。隐藏窗口不退出程序；要退出请点击主窗口底部的 Exit。
 
+## 登录时启动
+
+在 **Settings → Launch at sign-in** 开启或关闭。开启后，Windows 任务计划程序在当前用户登录约 5 秒后以普通权限运行 `BatterySentry.exe --background`，不弹出主窗口。关闭会删除本程序的登录任务，不中断当前进程。实际显示时间还取决于系统和任务栏是否就绪。
+
+旧版已启用的启动快捷方式在首次运行同路径新版时自动迁移。需要移动 EXE 时，请先在原位置关闭自启，再从新位置开启。可在 `taskschd.msc` 的任务计划程序库中查找 `BatterySentry_AutoStart_` 开头的任务。原理见[四种 Windows 自启动方式](docs/blog/windows-autostart.md)。
+
 ## 支持的设备
 
 | 设备 | 接收器 VID:PID | HID 接口 |

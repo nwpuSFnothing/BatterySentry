@@ -20,7 +20,7 @@
 两个进程相差 **48 秒**。再看它们的启动入口：
 
 - **LiteMonitor** 注册了 `LiteMonitor_AutoStart` 计划任务。触发条件是用户登录，延迟为 `PT5S`（5 秒），使用交互式登录令牌，运行级别为 `Highest`。任务的上次运行时间是 19:11:35。
-- **BatterySentry** 在当前用户的启动文件夹中放置 `BatterySentry.lnk`。快捷方式指向 `BatterySentry.exe --background`，本次进程的父进程是 Explorer，命令行也和快捷方式一致。
+- **BatterySentry（当时的版本）** 在当前用户的启动文件夹中放置 `BatterySentry.lnk`。快捷方式指向 `BatterySentry.exe --background`，本次进程的父进程是 Explorer，命令行也和快捷方式一致。
 
 这组记录能确定：**两个程序的进程创建时间已经相差 48 秒。** BatterySentry 进程创建后才运行的设备查询代码，解释不了这段差距。哪怕把那部分代码优化到零耗时，程序也不会因此提前 48 秒被创建。
 
@@ -52,7 +52,7 @@ BatterySentry 的 `--background` 表示启动时不主动弹出主窗口，**不
 
 按 `Win + R`，输入 `shell:startup`，就能打开当前用户的启动文件夹。`shell:common startup` 打开所有用户共用的启动文件夹。仅打开目录不会改动设置。
 
-这也是 BatterySentry 目前采用的方案。程序创建一个普通的 `.lnk` 文件，里面分别保存目标路径和 `--background` 参数。用户登录后，Windows 的桌面启动流程处理这个入口。
+这是当时 BatterySentry 采用的方案。程序创建一个普通的 `.lnk` 文件，里面分别保存目标路径和 `--background` 参数。用户登录后，Windows 的桌面启动流程处理这个入口。
 
 **它最突出的优点是容易理解和撤销。** 用户可以像检查普通桌面快捷方式一样，查看它指向哪个 EXE、传了什么参数。写入自己的启动文件夹通常不需要管理员权限，也不需要额外常驻一个启动器。
 
@@ -60,7 +60,7 @@ BatterySentry 的 `--background` 表示启动时不主动弹出主窗口，**不
 
 **适合：** 用户登录后需要运行、对具体出现时刻不敏感、希望启动项易于检查的小工具。
 
-> 源码对照：[src/startup.rs](../../src/startup.rs) 处理启动目录、快捷方式和启用状态；[src/app/lifecycle.rs](../../src/app/lifecycle.rs) 处理程序真正启动后的行为。前者决定如何登记，后者决定启动后做什么。
+> 源码对照：现在的 [src/startup.rs](../../src/startup.rs) 负责识别和迁移旧快捷方式，[src/startup/task.rs](../../src/startup/task.rs) 管理计划任务，[src/app/lifecycle.rs](../../src/app/lifecycle.rs) 处理实例启动。
 
 ### 2. 注册表 Run：把快捷方式换成一条命令
 
@@ -199,7 +199,11 @@ Get-CimInstance Win32_Service |
 
 这次最值得记住的，不是某个软件恰好快了 48 秒，而是一个排查顺序：**先查程序何时被启动，再查启动后在等什么。** 这样就不会为了缩短登录等待，先去改一段当时根本还没运行的代码。
 
-本文只做机制比较。BatterySentry 当前仍使用启动文件夹，是否迁移尚未决定。
+### 后记：BatterySentry 最终选了什么？
+
+后来我们选择了交互式登录任务。与 LiteMonitor 一样，触发器设为登录后延迟 5 秒；不同的是，BatterySentry 不需要提升权限。Settings 中的 Launch at sign-in 现在直接管理计划任务。旧快捷方式在新任务注册且回读成功后才移除。
+
+迁移和开关操作已经验证。开头的 48 秒来自迁移前的那次登录，并非改版后的实测提速。下次登录可用上面的命令比较实际进程创建时间。
 
 ---
 
