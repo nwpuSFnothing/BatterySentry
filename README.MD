@@ -1,16 +1,16 @@
 # BatterySentry
 
-[当前设计](docs/ARCHITECTURE.md) · [开发计划与验收状态](docs/plans/architecture-v1.2.md) · [设备支持](SUPPORTED_DEVICES.md) · [设备包维护](docs/DEVICE_PACKS.md)
+[迁移计划与验收状态](docs/egui-migration-plan.md) · [设备支持](SUPPORTED_DEVICES.md) · [设备包维护](#设备包)
 
 ## 功能
 
 BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 无线外设电量工具，可在任务栏和设备面板显示电量及充电状态，支持手动与定时刷新、历史读数缓存、开机自启、托盘图标开关、窗口缩放和设备列表滚动。
 
-任务栏电量组件的整个矩形区域都可以操作，包括设备名称、电量数字和行间空白。双击显示或隐藏主窗口，最小化时双击恢复。单击在系统双击判定时间结束后刷新一次，右击打开主窗口。隐藏窗口不退出程序；要退出请点击主窗口底部的 Exit。
+任务栏电量组件的整个矩形区域都可以操作，包括设备名称、电量数字和行间空白。双击打开或关闭主窗口，最小化时双击恢复。单击在系统双击判定时间结束后刷新一次，右击打开主窗口。关闭窗口只退出前台进程；要停止监控，请在设置页选择“退出 BatterySentry”。
 
 ## 登录时启动
 
-在 **Settings → Launch at sign-in** 开启或关闭。开启后，Windows 任务计划程序在当前用户登录约 5 秒后以普通权限运行 `BatterySentry.exe --background`，不弹出主窗口。关闭会删除本程序的登录任务，不中断当前进程。实际显示时间还取决于系统和任务栏是否就绪。
+在 **设置 → Windows 集成 → 登录时启动** 开启或关闭。开启后，Windows 任务计划程序在当前用户登录约 5 秒后以普通权限运行 `BatterySentry.exe --background`，不弹出主窗口。关闭会删除本程序的登录任务，不中断当前进程。实际显示时间还取决于系统和任务栏是否就绪。
 
 旧版已启用的启动快捷方式在首次运行同路径新版时自动迁移。需要移动 EXE 时，请先在原位置关闭自启，再从新位置开启。可在 `taskschd.msc` 的任务计划程序库中查找 `BatterySentry_AutoStart_` 开头的任务。原理见[四种 Windows 自启动方式](docs/blog/windows-autostart.md)。
 
@@ -25,23 +25,25 @@ BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 
 
 ## 设备包
 
-单个 EXE 自带默认设备库。已有协议的型号和匹配规则可通过 EXE 旁的 `devices/<厂商>/*.toml` 更新，无需重新编译。用 `BatterySentry.exe --check-devices` 离线校验，再从主窗口底部的 ⚙ Settings → Reload device packs 或 `BatterySentry.exe --reload-devices` 请求重载。重载失败保留正在使用的设备库。
+宿主 `BatterySentry.exe` 自带默认设备库。已有协议的型号和匹配规则可通过 EXE 旁的 `devices/<厂商>/*.toml` 更新，无需重新编译。用 `BatterySentry.exe --check-devices` 离线校验，再从主窗口右上角的设置 → 重载设备包 或 `BatterySentry.exe --reload-devices` 请求重载。重载失败保留正在使用的设备库。
 
-安装、添加型号、回滚和独立打包见 [设备包指南](docs/DEVICE_PACKS.md)。
+独立打包使用 `scripts/package-devices.ps1`。
 
 ## 开发方向
 
-接下来优先完善设备库维护和独立打包，再进行发布前检查。通信、功耗和系统兼容性问题按实际反馈处理。详见[开发计划](docs/plans/architecture-v1.2.md)。
+原生任务栏电量区常驻，唯一主窗口由独立 egui 进程按需启动。两者均使用 CPU 软件绘制。详见[迁移计划](docs/egui-migration-plan.md)。
 
 ## 项目目录
 
 | 路径 | 用途 |
 | --- | --- |
-| `Cargo.toml`、`Cargo.lock`、`build.rs` | 项目依赖、锁定版本、Windows 资源与内置设备库构建 |
+| `Cargo.toml`、`Cargo.lock`、`build.rs` | Workspace、锁定版本与主程序 Windows 资源构建 |
 | `src/main.rs`、`src/cli.rs`、`src/app/` | 程序入口、命令行、窗口生命周期与后台刷新 |
-| `src/catalog/`、`devices/` | 设备库加载校验与按厂商维护的 TOML 数据 |
-| `src/scan/`、`src/drivers.rs`、`src/receivers/` | 扫描计划、状态缓存、直接驱动和接收器协议 |
-| `src/hid/`、`src/taskbar/`、`src/ui/` | Windows HID 通信、任务栏集成和界面绘制 |
+| `crates/battery-core/` | 平台无关的电量模型、协议解析和刷新合并逻辑 |
+| `crates/battery-hid/`、`devices/` | Windows HID、XInput、扫描缓存、接收器协议、设备包校验与内置设备库构建 |
+| `crates/battery-ipc/` | 父子进程本地管道协议、版本和帧大小校验 |
+| `crates/battery-ui/` | 独立 egui CPU 窗口，提供宿主连接模式和离线预览模式 |
+| `src/taskbar.rs`、`src/taskbar/` | 原生任务栏布局与 Direct2D/DirectWrite 软件绘制 |
 | `assets/`、`images/` | 构建资源和说明截图 |
 | `docs/`、`protocols/`、`licenses/` | 维护指南、架构记录、历史协议资料和许可 |
 | `scripts/package-devices.ps1` | 独立校验和打包设备库 |
@@ -52,16 +54,41 @@ BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 
 在 Windows 上安装支持 Rust 2024 的 MSVC 工具链、Visual Studio C++ 构建工具和 Windows SDK。在包含 `Cargo.toml` 的目录执行：
 
 ```powershell
-cargo test --locked
+cargo test --workspace --locked
 cargo build --release --locked
 .\target\release\BatterySentry.exe --check-devices .\devices
 ```
 
-构建产物位于 `target/release/BatterySentry.exe`。启动时只从 **EXE 所在目录** 读取外部 `devices/`，不从当前工作目录读取。将 EXE 复制到项目根目录后，仓库中的 `devices/` 就会作为外部包加载；只复制 EXE 到空目录则使用内置库。
+默认构建生成 `target/release/BatterySentry.exe` 和 `target/release/BatterySentry-ui.exe`，请一起部署。宿主只从 **EXE 所在目录** 读取外部 `devices/`，不从当前工作目录读取；没有外部包时使用内置库。
+
+### 启动与退出
+
+先退出正在运行的 BatterySentry，再从项目根目录执行：
+
+```powershell
+.\target\release\BatterySentry.exe
+```
+
+两个 EXE 必须来自同一次构建并放在同一目录。`--background` 只启动任务栏和采集，之后可从任务栏打开窗口。主程序与前台仅通过继承的本机管道收发数据，前台不会再次打开设备。
+
+- 关闭主窗口、Alt+F4 或设备页 Esc 只退出前台。任务栏仍由宿主绘制，单击刷新、双击开关或还原、右击打开或还原。
+- 右上角“设置”可以修改刷新周期、查看当前设备库并重载 EXE 旁的 `devices/`。校验失败保留当前设备库，修复后可再次重载。设置页的“退出 BatterySentry”或主程序 `--quit` 停止整个应用。
+- 宿主将普通窗口的客户区逻辑尺寸保存到 `settings.ini` 的 `egui_size`，不覆盖旧面板的宽高。没有有效新尺寸时，优先参考旧版手动设置的有效尺寸。最小化和最大化不覆盖正常尺寸。关闭前会尽力提交最后一次调整。
+- 缺少前台 EXE 或启动握手失败时，宿主提示错误并继续监控。恢复同版本前台文件后，从任务栏重新打开即可。其他安装路径的自启任务不会被接管；如需迁移，请先在原位置关闭自启。
+
+### CPU 主窗口预览（开发用）
+
+```powershell
+cargo run --release --locked -p battery-ui -- --preview
+cargo run --release --locked -p battery-ui -- --benchmark
+cargo run --release --locked -p battery-ui -- --smoke-test
+```
+
+预览使用示例读数，不连接宿主、不访问 HID、不写配置。按 Esc 从设置返回列表，再按 Esc 关闭。`--benchmark` 在内存中绘制三种缩放比例，报告包含字体初始化的首帧和 40 次更换读数的重绘耗时，不含窗口创建和系统呈现。`--smoke-test` 打开真实窗口，首次提交后约 2 秒自动退出，报告首帧时间和呈现帧数。请勿将预览程序作为正式版本分发。
 
 ## 界面
 
-以下为历史截图。当前设置入口在主窗口底部的 **⚙ Settings**，任务栏电量区支持双击显示或隐藏主窗口。
+以下为旧版本历史截图。当前设置入口在主窗口右上角。
 
 - 主界面
 
@@ -73,4 +100,4 @@ cargo build --release --locked
 
 ## 许可
 
-原创部分采用 [MIT 许可](LICENSE)；保留的第三方资料继续附带各自的来源与许可。来源、修改及完整第三方声明见 [第三方说明](THIRD_PARTY_NOTICES.md)。单文件程序已嵌入许可与来源说明，可运行 `BatterySentry.exe --licenses` 查看。
+原创部分采用 [MIT 许可](LICENSE)；保留的第三方资料继续附带各自的来源与许可。来源、修改及完整第三方声明见 [第三方说明](THIRD_PARTY_NOTICES.md)。宿主已嵌入许可与来源说明，可运行 `BatterySentry.exe --licenses` 查看。

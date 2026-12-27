@@ -1,7 +1,9 @@
 //! Direct2D/DirectWrite content for the layered taskbar window.
-pub use super::renderer::WidgetRenderer;
-use super::{devices::reading_status, renderer::Canvas};
-use crate::{model::Reading, theme::*, ui::types::Bounds};
+use super::{
+    renderer::{Bounds, Canvas},
+    theme::*,
+};
+use crate::model::Reading;
 
 /// Only the two visible rows and overflow count contribute to the widget's pixels.
 pub fn content_changed(previous: &[Reading], next: &[Reading]) -> bool {
@@ -19,7 +21,7 @@ pub fn paint_widget(c: &Canvas<'_>, readings: &[Reading], theme: Theme) {
     let mut rows: Vec<_> = readings
         .iter()
         .take(2)
-        .map(|r| (r.name.clone(), r.value_text(), reading_status(r, theme).1))
+        .map(|r| (r.name.clone(), r.value_text(), theme.ink(r.value)))
         .collect();
     if readings.len() > 2
         && let Some(last) = rows.last_mut()
@@ -69,5 +71,51 @@ pub fn paint_widget(c: &Canvas<'_>, readings: &[Reading], theme: Theme) {
             WEIGHT_BOLD,
             *ink,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{BatteryValue, Detail};
+
+    fn sample() -> Reading {
+        Reading {
+            device_key: "receiver:1".into(),
+            name: "Mouse".into(),
+            identity: String::new(),
+            value: Some(BatteryValue::Percent(42)),
+            last_known: None,
+            detail: Detail::Connected,
+        }
+    }
+
+    #[test]
+    fn taskbar_tracks_charging_cache_and_loss_without_a_panel() {
+        let live = sample();
+        let mut charging = live.clone();
+        charging.value = Some(BatteryValue::PercentCharging(42));
+        let mut cached = charging.clone();
+        cached.last_known = cached.value.take();
+        cached.detail = Detail::Cached { seconds: 2 };
+        let mut expired = cached.clone();
+        expired.last_known = None;
+        expired.detail = Detail::Expired;
+        assert_eq!(cached.value_text(), "~42%");
+        assert_eq!(expired.value_text(), "--");
+        for pair in [live, charging, cached, expired].windows(2) {
+            assert!(content_changed(&pair[..1], &pair[1..]));
+        }
+    }
+
+    #[test]
+    fn only_visible_rows_and_overflow_count_trigger_repaint() {
+        let before = [sample(), sample(), sample()];
+        let mut after = before.clone();
+        after[2].value = None;
+        assert!(!content_changed(&before, &after));
+        assert!(content_changed(&before, &after[..2]));
+        after[1].name = "Keyboard".into();
+        assert!(content_changed(&before, &after));
     }
 }

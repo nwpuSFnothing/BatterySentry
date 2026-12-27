@@ -39,7 +39,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
             eprintln!("Could not migrate sign-in shortcut: {error}");
         }
         let hinst = GetModuleHandleW(ptr::null());
-        for class in [CLASS, PANEL_CLASS, taskbar::WIDGET_CLASS] {
+        for class in [CLASS, taskbar::WIDGET_CLASS] {
             let class_name = wide(class);
             let wc = WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -111,12 +111,11 @@ pub fn run(args: &[String]) -> io::Result<()> {
             }
         };
         let mut state = app.borrow_mut();
+        if let Some(session) = state.frontend.take() {
+            session.shutdown();
+        }
         state.tray.take();
         state.destroy_widget();
-        state.renderer.release_target();
-        if IsWindow(state.panel) != 0 {
-            DestroyWindow(state.panel);
-        }
         if IsWindow(host) != 0 {
             DestroyWindow(host);
         }

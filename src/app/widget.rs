@@ -1,4 +1,5 @@
 use super::*;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 
 // Timer IDs are local to the widget HWND, not the hidden host.
 const CLICK_TIMER: usize = 1;
@@ -45,11 +46,9 @@ pub(super) struct WidgetState {
     pub(super) busy: bool,
     pub(super) again: bool,
     pub(super) retry_pending: bool,
-    pub(super) failures: u8,
     pub(super) intentionally_hidden: bool,
     pub(super) alignment: taskbar::Alignment,
     pub(super) dpi: u32,
-    pub(super) status: String,
 }
 impl Default for WidgetState {
     fn default() -> Self {
@@ -63,11 +62,9 @@ impl Default for WidgetState {
             busy: false,
             again: false,
             retry_pending: false,
-            failures: 0,
             intentionally_hidden: false,
             alignment: taskbar::Alignment::default(),
             dpi: 96,
-            status: "Waiting for taskbar".into(),
         }
     }
 }
@@ -92,16 +89,7 @@ impl App {
                     }
                 }
                 Action::Refresh => self.refresh(),
-                Action::Toggle => {
-                    if !self.panel.is_null()
-                        && IsWindowVisible(self.panel) != 0
-                        && IsIconic(self.panel) == 0
-                    {
-                        self.hide_panel();
-                    } else {
-                        self.open_panel();
-                    }
-                }
+                Action::Toggle => self.open_frontend(true),
             }
         }
     }
@@ -116,7 +104,6 @@ impl App {
             unsafe { SetTimer(self.host, 4, 3000, None) };
             self.widget.retry_pending = true;
         }
-        self.invalidate();
     }
     pub(super) fn request_layout(&mut self) {
         if self.widget.busy {
@@ -174,11 +161,6 @@ impl App {
             self.request_layout();
         }
         self.widget.intentionally_hidden = layout.intentionally_hidden;
-        if self.widget.intentionally_hidden {
-            self.widget.failures = 0;
-        }
-        let status_changed = self.widget.status != layout.reason;
-        self.widget.status = layout.reason;
         let dpi_changed = self.widget.dpi != layout.dpi;
         self.widget.dpi = layout.dpi;
         // SAFETY: all HWND/GDI mutations run on the owning UI thread. Like
@@ -195,7 +177,7 @@ impl App {
                         occupied.extend(live);
                     }
                     Err(error) => {
-                        self.widget.status = error.to_string();
+                        eprintln!("Taskbar layout: {error}");
                         self.layout_failed();
                         return;
                     }
@@ -301,7 +283,7 @@ impl App {
                     self.context.cast(),
                 );
                 if self.widget.window.is_null() {
-                    self.widget.status = error("Create taskbar display").to_string();
+                    eprintln!("{}", error("Create taskbar display"));
                     self.layout_failed();
                     return;
                 }
@@ -357,7 +339,7 @@ impl App {
                         },
                 ) == 0
             {
-                self.widget.status = error("Position taskbar display").to_string();
+                eprintln!("{}", error("Position taskbar display"));
                 self.destroy_widget();
                 self.layout_failed();
                 return;
@@ -367,12 +349,8 @@ impl App {
             }
             KillTimer(self.host, 4);
             self.widget.retry_pending = false;
-            self.widget.failures = 0;
             if created || moved || dpi_changed || theme_changed {
                 self.invalidate_widget();
-            }
-            if status_changed {
-                self.invalidate();
             }
         }
     }
@@ -384,9 +362,9 @@ impl App {
             Theme::DARK
         };
         if let Err(error) = self.widget.renderer.paint(hwnd, self.widget.dpi, |c| {
-            ui::widget::paint_widget(c, readings, theme);
+            taskbar::widget::paint_widget(c, readings, theme);
         }) {
-            self.widget.status = error.to_string();
+            eprintln!("Taskbar paint: {error}");
             self.destroy_widget();
             self.layout_failed();
         }

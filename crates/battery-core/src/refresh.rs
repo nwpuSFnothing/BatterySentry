@@ -1,7 +1,7 @@
 //! A device change marks discovery dirty immediately. Only a refresh trigger
 //! (normally the debounce timer) requests a follow-up scan while busy.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RefreshState {
+pub enum RefreshState {
     #[default]
     Idle,
     Dirty,
@@ -11,20 +11,20 @@ pub(super) enum RefreshState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Request {
+pub enum Request {
     Refresh,
     Rescan,
 }
 
 impl RefreshState {
-    pub(super) fn busy(self) -> bool {
+    pub fn busy(self) -> bool {
         matches!(
             self,
             Self::Running | Self::RunningDirty | Self::RescanQueued
         )
     }
 
-    pub(super) fn invalidate(&mut self) {
+    pub fn invalidate(&mut self) {
         *self = match self {
             Self::Idle | Self::Dirty => Self::Dirty,
             Self::Running | Self::RunningDirty => Self::RunningDirty,
@@ -32,7 +32,7 @@ impl RefreshState {
         };
     }
 
-    pub(super) fn request(&mut self, send: impl FnOnce(Request) -> bool) -> bool {
+    pub fn request(&mut self, send: impl FnOnce(Request) -> bool) -> bool {
         let request = match self {
             Self::Idle => Request::Refresh,
             Self::Dirty => Request::Rescan,
@@ -50,7 +50,7 @@ impl RefreshState {
     }
 
     /// Success and failure both release the worker. Only a queued request runs immediately.
-    pub(super) fn finish(&mut self) -> bool {
+    pub fn finish(&mut self) -> bool {
         let queued = *self == Self::RescanQueued;
         *self = match self {
             Self::Running | Self::Idle => Self::Idle,

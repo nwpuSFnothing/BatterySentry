@@ -1,5 +1,14 @@
 use super::{WM_PACKS, WM_RESULTS, refresh::Request};
 use crate::model::Reading;
+use battery_ipc::PackSource;
+
+fn pack_source(scanner: &battery_hid::Scanner) -> PackSource {
+    match scanner.external_pack_files() {
+        None => PackSource::Fallback,
+        Some(0) => PackSource::BuiltIn,
+        Some(n) => PackSource::External(n),
+    }
+}
 use std::{
     io,
     sync::mpsc::{self, Receiver, Sender},
@@ -20,7 +29,7 @@ pub(super) struct ScanResult {
 pub(super) struct Worker {
     commands: Sender<Work>,
     results: Receiver<io::Result<ScanResult>>,
-    pub(super) packs: Receiver<(bool, io::Result<String>)>,
+    pub(super) packs: Receiver<(bool, io::Result<PackSource>)>,
     join: Option<JoinHandle<()>>,
 }
 impl Worker {
@@ -33,7 +42,7 @@ impl Worker {
         let join = thread::Builder::new()
             .name("battery-reader".into())
             .spawn(move || {
-                let mut scanner = crate::scan::Scanner::new();
+                let mut scanner = battery_hid::Scanner::new();
                 let report_packs = |result, reload: bool| {
                     if updates.send((reload, result)).is_ok() {
                         // SAFETY: the message carries no data; the channel owns the result.
@@ -42,7 +51,7 @@ impl Worker {
                         }
                     }
                 };
-                report_packs(Ok(scanner.pack_status()), false);
+                report_packs(Ok(pack_source(&scanner)), false);
                 scanner.set_notify(move || {
                     let _ = wake.send(Work::Reports);
                 });
@@ -66,7 +75,7 @@ impl Worker {
                         Work::Reload => {
                             let result = crate::catalog::Catalog::directory()
                                 .and_then(|dir| scanner.reload(&dir))
-                                .map(|()| scanner.pack_status());
+                                .map(|()| pack_source(&scanner));
                             report_packs(result, true);
                             continue;
                         }

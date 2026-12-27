@@ -263,7 +263,7 @@ mod tests {
         ] {
             assert!(extra(bad).is_err(), "{bad}");
         }
-        let source = include_str!("../../devices/atk/receivers.toml");
+        let source = include_str!("../../../../devices/atk/receivers.toml");
         for (a, b) in [
             ("attempts = 3", "attempts = 50"),
             ("schema_version = 1", "schema_version = 2"),
@@ -280,7 +280,10 @@ mod tests {
     #[test]
     fn migrated_razer_profiles_keep_the_legacy_effective_wait() {
         let catalog = Catalog::build(Layer::default(), 0).unwrap();
-        for row in include_str!("../../protocols/razer.csv").lines().skip(1) {
+        for row in include_str!("../../../../protocols/razer.csv")
+            .lines()
+            .skip(1)
+        {
             let fields: Vec<_> = row.split(',').collect();
             let pid = u16::from_str_radix(&fields[0][2..], 16).unwrap();
             // The original CSV parser rejected underscores, then clamped to 1 ms.
@@ -316,7 +319,7 @@ mod tests {
             assert_eq!(base.profile(vid, pid).unwrap().table, table);
         }
         assert!(base.omni.len() >= 18);
-        let loaded = Catalog::load(Path::new("devices")).unwrap();
+        let loaded = Catalog::load(Path::new("../../devices")).unwrap();
         assert_eq!(loaded.files, BUILTINS.len());
         assert_eq!(
             loaded.direct[&(0x373b, 0x1216)].atk[&(2, 13)],

@@ -1,12 +1,6 @@
+pub use battery_hid::win::{Handle, error, wide};
 use std::io;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
-pub fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
-pub fn error(context: &str) -> io::Error {
-    let source = io::Error::last_os_error();
-    io::Error::new(source.kind(), format!("{context}: {source}"))
-}
+use windows_sys::Win32::Foundation::HANDLE;
 
 /// Windows mutexes are session-wide; windows themselves belong to a desktop.
 /// Scope the singleton to the desktop so a background/test desktop cannot block Explorer.
@@ -63,25 +57,5 @@ mod tests {
         assert_eq!(name, instance_name_for("WinSta0", &long));
         assert_ne!(name, instance_name_for("WinSta0", "Default"));
         assert_ne!(name, instance_name_for("OtherStation", &long));
-    }
-}
-#[derive(Debug)]
-pub struct Handle(HANDLE);
-impl Handle {
-    pub fn new(raw: HANDLE) -> io::Result<Self> {
-        if raw.is_null() || raw == INVALID_HANDLE_VALUE {
-            Err(error("Open Windows handle"))
-        } else {
-            Ok(Self(raw))
-        }
-    }
-    pub fn raw(&self) -> HANDLE {
-        self.0
-    }
-}
-impl Drop for Handle {
-    fn drop(&mut self) {
-        // SAFETY: this wrapper uniquely owns a valid kernel handle.
-        unsafe { CloseHandle(self.0) };
     }
 }

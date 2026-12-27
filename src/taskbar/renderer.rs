@@ -1,9 +1,18 @@
-//! Direct2D/DirectWrite presentation for the opaque panel HWND. All coordinates are DIPs.
-use crate::{theme, ui::types::Bounds, win::wide};
+//! Software Direct2D/DirectWrite rendering for the layered taskbar child only.
+use super::theme;
+use crate::win::wide;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Bounds {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
 use std::{cell::RefCell, collections::HashMap, io, mem::size_of, ptr};
 use windows::{
     Win32::{
-        Foundation::{D2DERR_RECREATE_TARGET, HWND as WinHwnd},
+        Foundation::D2DERR_RECREATE_TARGET,
         Graphics::{
             Direct2D::{Common::*, *},
             DirectWrite::*,
@@ -16,9 +25,7 @@ use windows_numerics::Vector2;
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT, SIZE},
     Graphics::Gdi::*,
-    UI::WindowsAndMessaging::{
-        GetClientRect, GetIconInfo, HICON, ICONINFO, ULW_ALPHA, UpdateLayeredWindow,
-    },
+    UI::WindowsAndMessaging::{GetClientRect, ULW_ALPHA, UpdateLayeredWindow},
 };
 
 struct Paint {
@@ -211,138 +218,9 @@ impl Factories {
         }
     }
 }
-struct Device {
-    hwnd: HWND,
-    target: ID2D1HwndRenderTarget,
-    brush: ID2D1SolidColorBrush,
-    icons: RefCell<HashMap<usize, ID2D1Bitmap>>,
-}
-
-#[derive(Default)]
-pub struct Renderer {
-    factories: Option<Factories>,
-    device: Option<Device>,
-}
-impl Renderer {
-    pub fn release_target(&mut self) {
-        self.device = None;
-    }
-    fn target(&mut self, hwnd: HWND, width: u32, height: u32, dpi: u32) -> WinResult<()> {
-        if self.factories.is_none() {
-            self.factories = Some(Factories::new()?);
-        }
-        if self.device.as_ref().is_some_and(|d| d.hwnd != hwnd) {
-            self.release_target();
-        }
-        let size = D2D_SIZE_U { width, height };
-        // SAFETY: target and brush share one resource domain; HWND and dimensions are current.
-        unsafe {
-            if let Some(device) = &self.device {
-                let current = device.target.GetPixelSize();
-                if (current.width != width || current.height != height)
-                    && let Err(error) = device.target.Resize(&size)
-                {
-                    if error.code() != D2DERR_RECREATE_TARGET {
-                        return Err(error);
-                    }
-                    self.release_target();
-                }
-            }
-            if self.device.is_none() {
-                let target = self
-                    .factories
-                    .as_ref()
-                    .expect("factories initialized")
-                    .d2d
-                    .CreateHwndRenderTarget(
-                        &D2D1_RENDER_TARGET_PROPERTIES {
-                            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-                            pixelFormat: D2D1_PIXEL_FORMAT {
-                                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                                alphaMode: D2D1_ALPHA_MODE_IGNORE,
-                            },
-                            dpiX: dpi as f32,
-                            dpiY: dpi as f32,
-                            ..Default::default()
-                        },
-                        &D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                            hwnd: WinHwnd(hwnd),
-                            pixelSize: size,
-                            presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
-                        },
-                    )?;
-                let brush = target.CreateSolidColorBrush(&color(0), None)?;
-                self.device = Some(Device {
-                    hwnd,
-                    target,
-                    brush,
-                    icons: RefCell::new(HashMap::new()),
-                });
-            }
-            let device = self.device.as_ref().expect("target initialized");
-            device.target.SetDpi(dpi as f32, dpi as f32);
-            device
-                .target
-                .SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            // DEFAULT honors DirectWrite/system rendering parameters on this opaque target.
-            device
-                .target
-                .SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_DEFAULT);
-        }
-        Ok(())
-    }
-    fn finish(&mut self, result: WinResult<()>) -> WinResult<()> {
-        if result
-            .as_ref()
-            .is_err_and(|e| e.code() == D2DERR_RECREATE_TARGET)
-        {
-            self.release_target();
-        }
-        result
-    }
-    pub fn paint(&mut self, hwnd: HWND, dpi: u32, draw: impl Fn(&Canvas<'_>)) -> io::Result<()> {
-        let _paint = Paint::begin(hwnd);
-        let mut bounds = RECT::default();
-        // SAFETY: writable output for a live panel HWND.
-        if unsafe { GetClientRect(hwnd, &mut bounds) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if bounds.right <= 0 || bounds.bottom <= 0 {
-            return Ok(());
-        }
-        for _ in 0..2 {
-            self.target(hwnd, bounds.right as u32, bounds.bottom as u32, dpi.max(96))
-                .map_err(io::Error::other)?;
-            let device = self.device.as_ref().expect("target initialized");
-            let canvas = Canvas {
-                target: &device.target,
-                brush: &device.brush,
-                icons: &device.icons,
-                text: &self.factories.as_ref().expect("factories initialized").text,
-                error: RefCell::new(None),
-            };
-            // SAFETY: each frame has a balanced BeginDraw/EndDraw on its window thread.
-            unsafe { device.target.BeginDraw() };
-            draw(&canvas);
-            // SAFETY: completes all queued drawing, including deferred device-loss errors.
-            let result = unsafe { device.target.EndDraw(None, None) }
-                .and_then(|()| canvas.error.into_inner().map_or(Ok(()), Err));
-            match self.finish(result) {
-                Ok(()) => return Ok(()),
-                Err(error) if error.code() == D2DERR_RECREATE_TARGET => continue,
-                Err(error) => return Err(io::Error::other(error)),
-            }
-        }
-        Err(io::Error::other(
-            "Direct2D render target could not be recreated",
-        ))
-    }
-}
-
 pub struct Canvas<'a> {
     target: &'a ID2D1RenderTarget,
     brush: &'a ID2D1SolidColorBrush,
-    icons: &'a RefCell<HashMap<usize, ID2D1Bitmap>>,
     text: &'a RefCell<Text>,
     error: RefCell<Option<windows::core::Error>>,
 }
@@ -352,14 +230,6 @@ fn color(value: u32) -> D2D1_COLOR_F {
         g: ((value >> 8) & 255) as f32 / 255.0,
         b: ((value >> 16) & 255) as f32 / 255.0,
         a: 1.0,
-    }
-}
-fn rect(b: Bounds) -> D2D_RECT_F {
-    D2D_RECT_F {
-        left: b.x as f32,
-        top: b.y as f32,
-        right: (b.x + b.w) as f32,
-        bottom: (b.y + b.h) as f32,
     }
 }
 impl Canvas<'_> {
@@ -384,50 +254,6 @@ impl Canvas<'_> {
         // SAFETY: one mutable-color brush is reused serially by this UI-thread target.
         unsafe { self.brush.SetColor(&color(value)) };
         self.brush
-    }
-    pub fn clear(&self, value: u32) {
-        // SAFETY: inside a balanced frame.
-        unsafe { self.target.Clear(Some(&color(value))) };
-    }
-    pub fn fill(&self, x: i32, y: i32, w: i32, h: i32, value: u32) {
-        if w <= 0 || h <= 0 {
-            return;
-        }
-        // SAFETY: DIP rectangle and target-owned brush, used on the UI thread.
-        unsafe {
-            self.target
-                .FillRectangle(&rect(Bounds { x, y, w, h }), self.brush(value))
-        };
-    }
-    pub fn round(&self, x: i32, y: i32, w: i32, h: i32, diameter: i32, value: u32) {
-        if w <= 0 || h <= 0 {
-            return;
-        }
-        // GDI RoundRect accepted ellipse diameters. Preserve the existing visual curvature.
-        let r = (diameter as f32 / 2.0).min(w.min(h) as f32 / 2.0);
-        // SAFETY: native antialiased geometry replaces the temporary supersampling bitmaps.
-        unsafe {
-            self.target.FillRoundedRectangle(
-                &D2D1_ROUNDED_RECT {
-                    rect: rect(Bounds { x, y, w, h }),
-                    radiusX: r,
-                    radiusY: r,
-                },
-                self.brush(value),
-            )
-        };
-    }
-    pub fn line(&self, x1: i32, y1: i32, x2: i32, y2: i32, value: u32) {
-        // SAFETY: DIP points are scaled once by the render target.
-        unsafe {
-            self.target.DrawLine(
-                Vector2::new(x1 as f32, y1 as f32),
-                Vector2::new(x2 as f32, y2 as f32),
-                self.brush(value),
-                1.0,
-                None,
-            )
-        };
     }
     pub fn text_width(&self, text: &str, size: i32, weight: i32) -> i32 {
         let layout = self
@@ -494,128 +320,6 @@ impl Canvas<'_> {
             )
         };
     }
-    pub fn clip(&self, bounds: Bounds, draw: impl FnOnce()) {
-        // SAFETY: balanced axis-aligned clipping on the same target, without alpha layers.
-        unsafe {
-            self.target
-                .PushAxisAlignedClip(&rect(bounds), D2D1_ANTIALIAS_MODE_ALIASED)
-        };
-        draw();
-        // SAFETY: balances the clip pushed above.
-        unsafe { self.target.PopAxisAlignedClip() };
-    }
-    pub fn icon(&self, icon: HICON, bounds: Bounds) {
-        let mut icons = self.icons.borrow_mut();
-        if let std::collections::hash_map::Entry::Vacant(entry) = icons.entry(icon as usize) {
-            let Some(bitmap) = self.remember(icon_bitmap(self.target, icon)) else {
-                return;
-            };
-            entry.insert(bitmap);
-        }
-        // SAFETY: icon bitmap belongs to this target and remains cached for its lifetime.
-        unsafe {
-            self.target.DrawBitmap(
-                &icons[&(icon as usize)],
-                Some(&rect(bounds)),
-                1.0,
-                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                None,
-            )
-        };
-    }
-}
-
-// HICON is a Win32 resource. GDI is used once to read its pixels, never to paint panel controls.
-fn icon_bitmap(target: &ID2D1RenderTarget, icon: HICON) -> WinResult<ID2D1Bitmap> {
-    let mut info = ICONINFO::default();
-    // SAFETY: GetIconInfo returns owned bitmap copies, released after conversion on every path.
-    unsafe {
-        if GetIconInfo(icon, &mut info) == 0 {
-            return Err(windows::core::Error::from_thread());
-        }
-        let result = (|| {
-            let mut bitmap = BITMAP::default();
-            if info.hbmColor.is_null()
-                || GetObjectW(
-                    info.hbmColor,
-                    size_of::<BITMAP>() as i32,
-                    (&mut bitmap as *mut BITMAP).cast(),
-                ) == 0
-            {
-                return Err(windows::core::Error::from_thread());
-            }
-            let width = bitmap.bmWidth;
-            let height = bitmap.bmHeight.abs();
-            let mut pixels = vec![0u8; width as usize * height as usize * 4];
-            let mut format = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: width,
-                    biHeight: -height,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let dc = CreateCompatibleDC(ptr::null_mut());
-            if dc.is_null() {
-                return Err(windows::core::Error::from_thread());
-            }
-            let rows = GetDIBits(
-                dc,
-                info.hbmColor,
-                0,
-                height as u32,
-                pixels.as_mut_ptr().cast(),
-                &mut format,
-                DIB_RGB_COLORS,
-            );
-            DeleteDC(dc);
-            if rows != height {
-                return Err(windows::core::Error::from_thread());
-            }
-            target.CreateBitmap(
-                D2D_SIZE_U {
-                    width: width as u32,
-                    height: height as u32,
-                },
-                Some(pixels.as_ptr().cast()),
-                width as u32 * 4,
-                &D2D1_BITMAP_PROPERTIES {
-                    pixelFormat: D2D1_PIXEL_FORMAT {
-                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                    },
-                    dpiX: 96.0,
-                    dpiY: 96.0,
-                },
-            )
-        })();
-        if !info.hbmColor.is_null() {
-            DeleteObject(info.hbmColor);
-        }
-        if !info.hbmMask.is_null() {
-            DeleteObject(info.hbmMask);
-        }
-        result
-    }
-}
-
-#[cfg(test)]
-impl Renderer {
-    pub(super) fn check_device_loss(&mut self) {
-        assert!(self.device.is_some());
-        let formats = self.factories.as_ref().unwrap().text.borrow().formats.len();
-        let error = windows::core::Error::from_hresult(D2DERR_RECREATE_TARGET);
-        assert!(self.finish(Err(error)).is_err());
-        assert!(self.device.is_none());
-        assert_eq!(
-            self.factories.as_ref().unwrap().text.borrow().formats.len(),
-            formats
-        );
-    }
 }
 
 #[cfg(test)]
@@ -626,7 +330,7 @@ mod tests {
     fn taskbar_direct2d_draws_into_layered_child() {
         use crate::{
             model::{BatteryValue, Reading},
-            ui::widget,
+            taskbar::widget,
         };
         use windows_sys::Win32::{
             System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*,
@@ -790,11 +494,9 @@ mod tests {
 }
 
 // Present a premultiplied bitmap to the layered taskbar window without scaling.
-// All text and geometry use the same DirectWrite/Direct2D Canvas as the panel.
 struct DcDevice {
     target: ID2D1DCRenderTarget,
     brush: ID2D1SolidColorBrush,
-    icons: RefCell<HashMap<usize, ID2D1Bitmap>>,
 }
 #[derive(Default)]
 pub struct WidgetRenderer {
@@ -870,7 +572,6 @@ impl WidgetRenderer {
             let canvas = Canvas {
                 target: &device.target,
                 brush: &device.brush,
-                icons: &device.icons,
                 text: &self
                     .factories
                     .as_ref()
@@ -939,11 +640,7 @@ impl WidgetRenderer {
                     ..Default::default()
                 })?;
             let brush = target.CreateSolidColorBrush(&color(0), None)?;
-            Ok(DcDevice {
-                target,
-                brush,
-                icons: RefCell::new(HashMap::new()),
-            })
+            Ok(DcDevice { target, brush })
         }
     }
 }

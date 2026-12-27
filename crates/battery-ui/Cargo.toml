@@ -1,0 +1,21 @@
+[package]
+name = "battery-ui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "BatterySentry-ui"
+path = "src/main.rs"
+
+[dependencies]
+battery-ipc.workspace = true
+egui = { version = "0.34", default-features = false, features = ["default_fonts"] }
+egui_software_backend = { version = "0.0.3", default-features = false, features = ["std"] }
+egui-winit = { version = "0.34", default-features = false }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+softbuffer = { version = "0.4", default-features = false }
+bytemuck = "1"
+
+[lints]
+workspace = true

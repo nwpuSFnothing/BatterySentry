@@ -146,23 +146,22 @@ pub fn enabled() -> io::Result<bool> {
         || (approved() && owns_link(&legacy_path()?, &exe)?))
 }
 
-pub fn toggle() -> io::Result<bool> {
+pub fn set_enabled(enabled: bool) -> io::Result<()> {
     let _com = Com::init()?;
     let exe = std::env::current_exe()?;
     let link = legacy_path()?;
     let scheduler = Scheduler::connect()?;
     let previous = scheduler.status(&exe)?;
     let legacy = owns_link(&link, &exe)?;
-    if previous == Some(true) || (legacy && approved()) {
+    if enabled {
+        enable(&scheduler, &exe, &link, previous)?;
+    } else if previous == Some(true) || (legacy && approved()) {
         scheduler.remove(&exe)?;
         if legacy {
             std::fs::remove_file(link)?;
         }
-        Ok(false)
-    } else {
-        enable(&scheduler, &exe, &link, previous)?;
-        Ok(true)
     }
+    Ok(())
 }
 
 #[cfg(test)]

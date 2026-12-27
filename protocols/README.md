@@ -1,6 +1,6 @@
 # 协议资料
 
-这里保存协议事实及来源：USB 标识、接口路由、报文长度、命令字、字段位置、校验规则和型号记录。直接驱动与纯报文编解码位于 `src/drivers.rs` 和 `src/protocol.rs`，其他接收器协议位于 `src/receivers/`，HID 枚举和传输位于 `src/hid.rs` 与 `src/hid/`。查询调度及缓存见[当前设计](../docs/ARCHITECTURE.md)。
+这里保存协议事实及来源：USB 标识、接口路由、报文长度、命令字、字段位置、校验规则和型号记录。纯报文编解码位于 `crates/battery-core/src/protocol.rs`。`crates/battery-hid/src/` 下的 `drivers.rs`、`receivers/`、`hid/` 分别负责直接驱动、接收器协议和 HID 枚举与传输。查询调度及缓存见[扫描实现](../crates/battery-hid/src/scan.rs)。
 
 ## 来源与边界
 

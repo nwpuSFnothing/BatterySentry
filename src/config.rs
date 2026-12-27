@@ -1,13 +1,19 @@
-use crate::theme::{DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH};
+// Preserve historical settings.ini fields for rollback, not for native layout.
+const DEFAULT_WIDTH: i32 = 420;
+const DEFAULT_HEIGHT: i32 = 312;
+const MIN_WIDTH: i32 = 360;
+const MIN_HEIGHT: i32 = 244;
+use battery_ipc::WindowSize;
 use std::{fs, io, path::PathBuf};
 pub const INTERVALS: [u32; 6] = [30, 60, 120, 300, 600, 1800];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
     pub interval: u32,
-    pub window_width: i32,
-    pub window_height: i32,
+    window_width: i32,
+    window_height: i32,
     pub show_tray_icon: bool,
-    pub window_size_manual: bool,
+    window_size_manual: bool,
+    pub egui_size: Option<WindowSize>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -17,6 +23,7 @@ impl Default for Config {
             window_height: DEFAULT_HEIGHT,
             show_tray_icon: true,
             window_size_manual: false,
+            egui_size: None,
         }
     }
 }
@@ -64,12 +71,29 @@ impl Config {
                 height
             },
             window_size_manual,
+            egui_size: text.lines().find_map(|line| {
+                let (w, h) = line.strip_prefix("egui_size=")?.trim().split_once('x')?;
+                let size = WindowSize {
+                    width: w.parse().ok()?,
+                    height: h.parse().ok()?,
+                };
+                size.valid().then_some(size)
+            }),
             show_tray_icon: text
                 .lines()
                 .find_map(|line| line.strip_prefix("show_tray_icon="))
                 .map(str::trim)
                 .is_none_or(|value| !matches!(value, "0" | "false")),
         }
+    }
+    pub fn initial_size(self) -> Option<WindowSize> {
+        self.egui_size.or_else(|| {
+            let size = WindowSize {
+                width: self.window_width as u32,
+                height: self.window_height as u32,
+            };
+            (self.window_size_manual && size.valid()).then_some(size)
+        })
     }
     pub fn load() -> Self {
         path()
@@ -78,7 +102,7 @@ impl Config {
             .map(|s| Self::parse(&s))
             .unwrap_or_default()
     }
-    /// Keep the persisted snapshot separate from live, auto-sized window geometry.
+    /// Commit only after the candidate has been persisted successfully.
     pub fn save_if_changed(self, saved: &mut Self) -> io::Result<()> {
         self.persist_with(saved, Self::save)
     }
@@ -93,21 +117,25 @@ impl Config {
         }
         Ok(())
     }
+    fn encode(self) -> String {
+        let mut text = format!(
+            "interval={}\nwindow_width={}\nwindow_height={}\nshow_tray_icon={}\nwindow_size_manual={}\n",
+            self.interval,
+            self.window_width,
+            self.window_height,
+            u8::from(self.show_tray_icon),
+            u8::from(self.window_size_manual)
+        );
+        if let Some(WindowSize { width, height }) = self.egui_size {
+            text.push_str(&format!("egui_size={width}x{height}\n"));
+        }
+        text
+    }
     fn save(self) -> io::Result<()> {
         let path = path()?;
         fs::create_dir_all(path.parent().expect("config parent"))?;
         let temp = path.with_extension("tmp");
-        fs::write(
-            &temp,
-            format!(
-                "interval={}\nwindow_width={}\nwindow_height={}\nshow_tray_icon={}\nwindow_size_manual={}\n",
-                self.interval,
-                self.window_width,
-                self.window_height,
-                u8::from(self.show_tray_icon),
-                u8::from(self.window_size_manual)
-            ),
-        )?;
+        fs::write(&temp, self.encode())?;
         // SAFETY: terminated UTF-16 paths remain valid for the call.
         unsafe {
             if windows_sys::Win32::Storage::FileSystem::MoveFileExW(
@@ -153,6 +181,31 @@ mod tests {
         changed
             .persist_with(&mut saved, |_| panic!("duplicate"))
             .unwrap();
+    }
+
+    #[test]
+    fn panel_sizes_are_independent_and_invalid_geometry_is_ignored() {
+        let mut cfg = Config::parse("window_width=720\nwindow_height=640\nwindow_size_manual=1\n");
+        assert_eq!(cfg.egui_size, None);
+        assert_eq!(
+            cfg.initial_size(),
+            Some(WindowSize {
+                width: 720,
+                height: 640
+            })
+        );
+        assert_eq!(Config::default().initial_size(), None);
+        cfg.egui_size = Some(WindowSize {
+            width: 528,
+            height: 395,
+        });
+        let restored = Config::parse(&cfg.encode());
+        assert_eq!(restored, cfg);
+        assert_eq!(restored.initial_size(), cfg.egui_size);
+        assert_eq!((restored.window_width, restored.window_height), (720, 640));
+        for value in ["0x0", "500x279", "4097x400", "520x", "-1x720", "bad"] {
+            assert_eq!(Config::parse(&format!("egui_size={value}")).egui_size, None);
+        }
     }
 
     #[test]

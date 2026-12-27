@@ -1,22 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
-mod catalog;
+use battery_core::model;
+use battery_hid::catalog;
 mod cli;
 mod config;
-mod controllers;
-mod drivers;
-mod hid;
-mod model;
-mod panel;
-mod presentation;
-mod protocol;
-mod receivers;
-mod scan;
 mod startup;
 mod taskbar;
-mod theme;
 mod tray;
-mod ui;
 mod win;
 
 fn main() {

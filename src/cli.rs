@@ -1,4 +1,4 @@
-use crate::{app, hid, scan};
+use crate::app;
 
 /// Returns true when a console command consumed the invocation.
 pub(crate) fn handle(args: &[String]) -> bool {
@@ -45,14 +45,14 @@ pub(crate) fn handle(args: &[String]) -> bool {
         let catalog = crate::catalog::Catalog::load(&root).unwrap_or_else(|e| fail(e));
         app::request_pack_reload().unwrap_or_else(|e| fail(e));
         println!(
-            "Reload queued. Check Settings for the result. {}",
+            "Reload queued. Check the device panel settings for the result. {}",
             catalog.summary()
         );
         return true;
     }
     if args.iter().any(|a| a == "--list") {
         app::console();
-        match hid::enumerate() {
+        match battery_hid::enumerate() {
             Ok(devices) => {
                 for d in devices {
                     println!(
@@ -75,7 +75,7 @@ pub(crate) fn handle(args: &[String]) -> bool {
     }
     if args.iter().any(|a| a == "--once") {
         app::console();
-        let readings = match scan::scan() {
+        let readings = match battery_hid::scan() {
             Ok(readings) => readings,
             Err(e) => fail(e),
         };

@@ -30,6 +30,9 @@ impl Scanner {
             ..Self::default()
         }
     }
+    pub fn external_pack_files(&self) -> Option<usize> {
+        self.catalog.external_pack_files()
+    }
     pub fn pack_status(&self) -> String {
         self.catalog.status()
     }
@@ -273,15 +276,18 @@ mod regression {
         scanner.interfaces = Some((vec![iface.clone()], Instant::now()));
         scanner.reload(&root).unwrap();
         assert_eq!(name(&scanner), "Local model");
+        assert_eq!(scanner.external_pack_files(), Some(1));
         assert!(scanner.interfaces.is_none());
         scanner.interfaces = Some((vec![iface.clone()], Instant::now()));
         fs::write(&pack, "[[models]").unwrap();
         assert!(scanner.reload(&root).is_err());
+        assert_eq!(scanner.external_pack_files(), Some(1));
         assert_eq!(name(&scanner), "Local model");
         assert!(scanner.interfaces.is_some());
         fs::remove_file(pack).unwrap();
         scanner.reload(&root).unwrap();
         assert_eq!(name(&scanner), "ATK A9 Plus NK");
+        assert_eq!(scanner.external_pack_files(), Some(0));
         fs::remove_dir(dir).unwrap();
         fs::remove_dir(root).unwrap();
     }

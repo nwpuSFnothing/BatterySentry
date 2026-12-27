@@ -49,7 +49,7 @@ mod tests {
             ..atk.clone()
         };
         let interfaces = [logi('a', 1), logi('a', 2), logi('b', 1), atk];
-        let drivers = Catalog::load(std::path::Path::new("devices")).unwrap();
+        let drivers = Catalog::load(std::path::Path::new("../../devices")).unwrap();
         let jobs = plan(&interfaces, &drivers);
         assert_eq!(jobs.direct.len(), 1);
         assert_eq!(jobs.direct[0].1.brand, "ATK");

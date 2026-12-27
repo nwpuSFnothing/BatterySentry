@@ -1,0 +1,183 @@
+//! Private host/child pipe protocol. One pair of streams per child, never reused.
+#![forbid(unsafe_code)]
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::io::{self, Read, Write};
+
+pub const VERSION: u16 = 3;
+
+/// Normal client area in logical points, never a maximized outer window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl WindowSize {
+    pub const MIN: Self = Self {
+        width: 360,
+        height: 280,
+    };
+    pub const DEFAULT: Self = Self {
+        width: 460,
+        height: 444,
+    };
+
+    pub fn valid(self) -> bool {
+        (Self::MIN.width..=4096).contains(&self.width)
+            && (Self::MIN.height..=4096).contains(&self.height)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PackSource {
+    #[default]
+    Loading,
+    BuiltIn,
+    External(usize),
+    Fallback,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReloadStatus {
+    #[default]
+    Idle,
+    Running,
+    Succeeded,
+    InvalidPack,
+    ReadFailed,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Packs {
+    pub active: PackSource,
+    pub reload: ReloadStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    pub name: String,
+    pub reading: Value,
+    pub cached: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Value {
+    Percent(u8),
+    Charging(Option<u8>),
+    Empty,
+    Low,
+    Medium,
+    Full,
+    Expired,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub devices: Vec<Device>,
+    pub scanning: bool,
+    pub failed: bool,
+    pub interval: u32,
+    pub packs: Packs,
+    pub window_size: Option<WindowSize>,
+    pub size_save_failed: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Host {
+    Start { version: u16, state: Snapshot },
+    Update(Snapshot),
+    OpenSettings,
+    Desktop { startup: Option<bool>, tray: bool },
+    Show,
+    Toggle,
+    Close,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Client {
+    Ready(u16),
+    Applied,
+    Shown,
+    Closing,
+    Refresh,
+    SetInterval(u32),
+    ReadDesktop,
+    SetStartup(bool),
+    SetTray(bool),
+    SetWindowSize(WindowSize),
+    ReloadPacks,
+    ExitApplication,
+}
+
+pub trait Frame: Serialize + DeserializeOwned {
+    const LIMIT: usize;
+
+    fn send(&self, mut pipe: impl Write) -> io::Result<()> {
+        let payload = serde_json::to_vec(self)?;
+        if payload.len() > Self::LIMIT {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "oversized IPC frame",
+            ));
+        }
+        pipe.write_all(&(payload.len() as u32).to_be_bytes())?;
+        pipe.write_all(&payload)?;
+        pipe.flush()
+    }
+
+    fn receive(mut pipe: impl Read) -> io::Result<Self> {
+        let mut header = [0; 4];
+        pipe.read_exact(&mut header)?;
+        let len = u32::from_be_bytes(header) as usize;
+        if len == 0 || len > Self::LIMIT {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid IPC length",
+            ));
+        }
+        let mut payload = vec![0; len];
+        pipe.read_exact(&mut payload)?;
+        serde_json::from_slice(&payload).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    }
+}
+
+impl Frame for Host {
+    const LIMIT: usize = 1024 * 1024;
+}
+impl Frame for Client {
+    const LIMIT: usize = 16 * 1024;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_are_delimited_and_directional() {
+        let mut bytes = Vec::new();
+        Host::Show.send(&mut bytes).unwrap();
+        Client::Refresh.send(&mut bytes).unwrap();
+        assert!(Client::receive(bytes.as_slice()).is_err());
+        let mut pipe = bytes.as_slice();
+        assert_eq!(Host::receive(&mut pipe).unwrap(), Host::Show);
+        assert_eq!(Client::receive(&mut pipe).unwrap(), Client::Refresh);
+        assert!(pipe.is_empty());
+    }
+
+    #[test]
+    fn rejects_bad_lengths_before_allocation_and_truncation() {
+        for len in [0, 16385, u32::MAX] {
+            assert_eq!(
+                Client::receive(&len.to_be_bytes()[..]).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
+        assert_eq!(
+            Host::receive(&[0, 0, 0, 2, b'{'][..]).unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+    }
+}

@@ -2,6 +2,9 @@
 mod accessibility;
 mod geometry;
 mod native;
+pub(crate) mod renderer;
+pub(crate) mod theme;
+pub(crate) mod widget;
 use crate::win::wide;
 pub use geometry::{Alignment, Span, is_free, right_aligned, stable_placement};
 use geometry::{intersects, popup_near_bar, rightmost_gap};
@@ -132,7 +135,6 @@ pub struct Layout {
     pub parent: usize,
     pub rect: Option<RECT>,
     pub dpi: u32,
-    pub reason: String,
 }
 fn snapshot(automation: Option<&IUIAutomation>) -> Layout {
     // SAFETY: read-only enumeration with bounded stack buffers and a synchronous
@@ -149,7 +151,6 @@ fn snapshot(automation: Option<&IUIAutomation>) -> Layout {
                 parent: 0,
                 rect: None,
                 dpi: 96,
-                reason: "Waiting for Windows taskbar".into(),
             };
         }
         let dpi = GetDpiForWindow(bar).max(96);
@@ -165,7 +166,6 @@ fn snapshot(automation: Option<&IUIAutomation>) -> Layout {
                 parent: bar as usize,
                 rect: None,
                 dpi,
-                reason: "Taskbar is hidden or vertical".into(),
             };
         }
         let mut explorer = 0;
@@ -179,7 +179,6 @@ fn snapshot(automation: Option<&IUIAutomation>) -> Layout {
                 parent: bar as usize,
                 rect: None,
                 dpi,
-                reason: "Taskbar display hidden for fullscreen application".into(),
             };
         }
         let mut occupied = native_occupied(bar, bounds, explorer).unwrap_or_default();
@@ -233,11 +232,6 @@ fn snapshot(automation: Option<&IUIAutomation>) -> Layout {
             parent: bar as usize,
             rect,
             dpi,
-            reason: if rect.is_some() {
-                String::new()
-            } else {
-                "No free taskbar space; existing items preserved".into()
-            },
         }
     }
 }

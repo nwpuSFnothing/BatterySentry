@@ -134,6 +134,10 @@ impl Catalog {
     pub fn omni(&self, pid: u16) -> Option<&Model> {
         self.omni.get(&pid)
     }
+    /// None means a rejected external library caused startup fallback.
+    pub fn external_pack_files(&self) -> Option<usize> {
+        (!self.fallback).then_some(self.files)
+    }
     pub fn status(&self) -> String {
         if self.fallback {
             return "Invalid pack · using built-ins".into();
