@@ -196,6 +196,11 @@ pub struct Report {
     pub row: Reading,
 }
 
+pub enum ListenerEvent {
+    Packet(Report),
+    Lost { path: String, generation: u64 },
+}
+
 type Notify = Arc<dyn Fn() + Send + Sync>;
 type Collection = (Interface, u64);
 
@@ -246,7 +251,7 @@ fn status_packets_do_not_extend_battery_lifetime_but_matching_measurements_do() 
 pub struct Reports {
     sender: Option<mpsc::Sender<Option<Vec<Collection>>>>,
     join: Option<JoinHandle<()>>,
-    incoming: Option<mpsc::Receiver<Report>>,
+    incoming: Option<mpsc::Receiver<ListenerEvent>>,
     next_generation: u64,
     pub paths: HashMap<String, u64>,
     notify: Option<Notify>,
@@ -262,6 +267,21 @@ impl Reports {
     pub fn set_notify(&mut self, notify: impl Fn() + Send + Sync + 'static) {
         self.notify = Some(Arc::new(notify));
     }
+    pub fn invalidate(&mut self) {
+        // Do not reset next_generation: the reader can still enqueue old packets.
+        self.paths.clear();
+        if let Some(sender) = &self.sender {
+            let _ = sender.send(Some(Vec::new()));
+        }
+    }
+
+    fn generation_for(&mut self, path: &str) -> u64 {
+        self.paths.get(path).copied().unwrap_or_else(|| {
+            self.next_generation += 1;
+            self.next_generation
+        })
+    }
+
     pub fn sync(&mut self, infos: &[Interface]) -> io::Result<()> {
         let infos: Vec<_> = infos
             .iter()
@@ -272,10 +292,7 @@ impl Reports {
         let infos: Vec<_> = infos
             .into_iter()
             .map(|i| {
-                let generation = self.paths.get(&i.path).copied().unwrap_or_else(|| {
-                    self.next_generation += 1;
-                    self.next_generation
-                });
+                let generation = self.generation_for(&i.path);
                 paths.insert(i.path.clone(), generation);
                 (i, generation)
             })
@@ -328,7 +345,17 @@ impl Reports {
                                 let bytes = match t.read(Duration::from_millis(50)) {
                                     Ok(Some(b)) => b,
                                     Ok(None) => return true,
-                                    Err(_) => return false,
+                                    Err(_) => {
+                                        deliver(
+                                            &out,
+                                            notify.as_ref(),
+                                            ListenerEvent::Lost {
+                                                path: i.path.clone(),
+                                                generation: *generation,
+                                            },
+                                        );
+                                        return false;
+                                    }
                                 };
                                 let at = Instant::now();
                                 let Some(sample) = previous.update(*k, &bytes, at) else {
@@ -352,12 +379,12 @@ impl Reports {
                                 deliver(
                                     &out,
                                     notify.as_ref(),
-                                    Report {
+                                    ListenerEvent::Packet(Report {
                                         path: i.path.clone(),
                                         generation: *generation,
                                         at,
                                         row: value,
-                                    },
+                                    }),
                                 );
                                 true
                             });
@@ -374,16 +401,29 @@ impl Reports {
         self.paths = paths;
         Ok(())
     }
-    pub fn pending(&self) -> impl Iterator<Item = Report> + '_ {
-        self.incoming.iter().flat_map(mpsc::Receiver::try_iter)
+    pub fn try_next(&self) -> Option<ListenerEvent> {
+        self.incoming.as_ref()?.try_recv().ok()
     }
 }
-fn deliver(out: &mpsc::Sender<Report>, notify: Option<&Notify>, report: Report) {
-    if out.send(report).is_ok()
+fn deliver(out: &mpsc::Sender<ListenerEvent>, notify: Option<&Notify>, event: ListenerEvent) {
+    if out.send(event).is_ok()
         && let Some(wake) = notify
     {
         wake();
     }
+}
+
+#[test]
+fn same_path_listener_is_replaced_only_on_invalidation() {
+    let mut reports = Reports::default();
+    let (tx, rx) = mpsc::channel();
+    reports.sender = Some(tx);
+    let original = reports.generation_for("same-path");
+    reports.paths.insert("same-path".into(), original);
+    assert_eq!(reports.generation_for("same-path"), original);
+    reports.invalidate();
+    assert!(rx.try_recv().unwrap().unwrap().is_empty());
+    assert_ne!(reports.generation_for("same-path"), original);
 }
 
 #[test]
@@ -403,15 +443,15 @@ fn idle_report_is_queued_before_wakeup_without_refresh() {
     deliver(
         &out,
         Some(&notify),
-        Report {
+        ListenerEvent::Packet(Report {
             path: "test".into(),
             generation: 1,
             at: std::time::Instant::now(),
             row: row.clone(),
-        },
+        }),
     );
     woken.try_recv().unwrap();
-    assert_eq!(rx.try_recv().unwrap().row, row);
+    assert!(matches!(rx.try_recv(), Ok(ListenerEvent::Packet(packet)) if packet.row == row));
 }
 
 impl Drop for Reports {

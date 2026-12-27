@@ -41,10 +41,7 @@ impl Scanner {
     pub fn reload(&mut self, root: &std::path::Path) -> io::Result<()> {
         let replacement = Catalog::load(root)?;
         self.catalog = replacement;
-        self.invalidate_identities();
-        // Active history may have been produced by a replaced rule. Passive
-        // decoders are native and their connections have not changed.
-        self.store.clear_active();
+        self.invalidate_connections();
         Ok(())
     }
 
@@ -162,15 +159,29 @@ impl Scanner {
     }
 
     pub fn pending(&mut self) -> Vec<Reading> {
-        self.reports
-            .pending()
-            .filter_map(|report| self.store.accept(&self.reports.paths, report))
-            .collect()
+        use crate::receivers::ListenerEvent;
+        let mut rows = Vec::new();
+        while let Some(event) = self.reports.try_next() {
+            match event {
+                ListenerEvent::Packet(report) => {
+                    rows.extend(self.store.accept(&self.reports.paths, report));
+                }
+                ListenerEvent::Lost { path, generation } => {
+                    self.store
+                        .disconnect(&mut self.reports.paths, &path, generation, &mut rows);
+                }
+            }
+        }
+        rows
     }
     pub fn set_notify(&mut self, notify: impl Fn() + Send + Sync + 'static) {
         self.reports.set_notify(notify);
     }
-    pub fn invalidate_identities(&mut self) {
+    /// A topology change, resume or new catalog invalidates the entire discovery.
+    /// Old scoped queries have joined; asynchronous listeners are fenced by ID.
+    pub fn invalidate_connections(&mut self) {
+        self.reports.invalidate();
+        self.store = store::DeviceStore::default();
         self.identities.clear();
         self.interfaces = None;
         self.standard_interfaces = None;
@@ -281,13 +292,16 @@ mod regression {
         assert_eq!(scanner.external_pack_files(), Some(1));
         assert!(scanner.interfaces.is_none());
         scanner.interfaces = Some((vec![iface.clone()], Instant::now()));
+        scanner.reports.paths.insert("usb".into(), 5);
         fs::write(&pack, "[[models]").unwrap();
         assert!(scanner.reload(&root).is_err());
         assert_eq!(scanner.external_pack_files(), Some(1));
         assert_eq!(name(&scanner), "Local model");
         assert!(scanner.interfaces.is_some());
+        assert_eq!(scanner.reports.paths.get("usb"), Some(&5));
         fs::remove_file(pack).unwrap();
         scanner.reload(&root).unwrap();
+        assert!(scanner.reports.paths.is_empty());
         assert_eq!(name(&scanner), "ATK A9 Plus NK");
         assert_eq!(scanner.external_pack_files(), Some(0));
         fs::remove_dir(dir).unwrap();
@@ -324,6 +338,21 @@ mod regression {
         assert_eq!(rows[1].device_key, DeviceId::from("usb:r:slot:2"));
     }
 
+    #[test]
+    fn same_path_reenumeration_drops_history_before_the_first_query() {
+        let mut scanner = Scanner::default();
+        let now = Instant::now();
+        let mut live = sample("same-path", Some(BatteryValue::Percent(75)));
+        assert!(scanner.store.active(&mut live, now));
+        let mut missing = sample("same-path", None);
+        assert!(scanner.store.active(&mut missing, now));
+        assert_eq!(missing.value_text(), "~75%");
+        scanner.invalidate_connections();
+        let mut replacement = sample("same-path", None);
+        assert!(scanner.store.active(&mut replacement, now));
+        assert_eq!(replacement.value_text(), "--");
+        assert_eq!(replacement.observed_at, None);
+    }
     #[test]
     fn same_model_instances_sort_by_key_and_cache_without_renewing() {
         let mut rows = sorted_readings(

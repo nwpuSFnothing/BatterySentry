@@ -17,7 +17,7 @@ use std::{
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::PostMessageW};
 
 enum Work {
-    Scan(Request),
+    Scan(Request, u64),
     Reports,
     Reload,
     Stop,
@@ -26,9 +26,11 @@ pub(super) struct ScanResult {
     pub(super) values: Vec<Reading>,
     pub(super) complete: bool,
 }
+pub(super) type Event = (u64, io::Result<ScanResult>);
+
 pub(super) struct Worker {
     commands: Sender<Work>,
-    results: Receiver<io::Result<ScanResult>>,
+    results: Receiver<Event>,
     pub(super) packs: Receiver<(bool, io::Result<PackSource>)>,
     join: Option<JoinHandle<()>>,
 }
@@ -55,12 +57,18 @@ impl Worker {
                 scanner.set_notify(move || {
                     let _ = wake.send(Work::Reports);
                 });
-                let publish = |value| {
+                // A report belongs to the enumeration that opened its listener,
+                // never to the host generation at the time it is dequeued.
+                let mut generation = 0;
+                let publish = |generation, value| {
                     if tx
-                        .send(Ok(ScanResult {
-                            values: vec![value],
-                            complete: false,
-                        }))
+                        .send((
+                            generation,
+                            Ok(ScanResult {
+                                values: vec![value],
+                                complete: false,
+                            }),
+                        ))
                         .is_ok()
                     {
                         // SAFETY: no borrowed data or pointers cross the window message boundary.
@@ -81,18 +89,24 @@ impl Worker {
                         }
                         Work::Reports => {
                             for row in scanner.pending() {
-                                publish(row);
+                                publish(generation, row);
                             }
                             continue;
                         }
-                        Work::Scan(Request::Rescan) => scanner.invalidate_identities(),
-                        Work::Scan(Request::Refresh) => {}
+                        Work::Scan(request, next) => {
+                            if request == Request::Rescan || generation != next {
+                                scanner.invalidate_connections();
+                            }
+                            generation = next;
+                        }
                     }
-                    let values = scanner.scan_with(publish).map(|values| ScanResult {
-                        values,
-                        complete: true,
-                    });
-                    if tx.send(values).is_err() {
+                    let values = scanner
+                        .scan_with(|row| publish(generation, row))
+                        .map(|values| ScanResult {
+                            values,
+                            complete: true,
+                        });
+                    if tx.send((generation, values)).is_err() {
                         break;
                     }
                     // SAFETY: no pointer payload is sent. A destroyed HWND simply rejects it.
@@ -111,11 +125,11 @@ impl Worker {
     pub(super) fn reload(&self) -> bool {
         self.commands.send(Work::Reload).is_ok()
     }
-    pub(super) fn request(&self, request: Request) -> bool {
-        self.commands.send(Work::Scan(request)).is_ok()
+    pub(super) fn request(&self, request: Request, generation: u64) -> bool {
+        self.commands.send(Work::Scan(request, generation)).is_ok()
     }
 
-    pub(super) fn try_result(&self) -> Option<io::Result<ScanResult>> {
+    pub(super) fn try_result(&self) -> Option<Event> {
         self.results.try_recv().ok()
     }
 

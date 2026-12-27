@@ -1,23 +1,29 @@
-use super::worker::ScanResult;
+use super::worker::Event;
 use crate::model::Reading;
 use std::io;
 
 const LIMIT: usize = 32;
 
 pub(super) struct Batch {
-    pub result: io::Result<Vec<Reading>>,
+    /// A superseded scan still releases the refresh queue, without replacing data.
+    pub result: Option<io::Result<Vec<Reading>>>,
     pub complete: bool,
 }
 
 /// Each enqueue already posts a wakeup, so the next batch has its own message.
 pub(super) fn drain(
     current: &[Reading],
-    events: impl Iterator<Item = io::Result<ScanResult>>,
+    generation: u64,
+    events: impl Iterator<Item = Event>,
 ) -> Option<Batch> {
     let mut result: Option<io::Result<Vec<Reading>>> = None;
     let mut complete = false;
     let mut needs_sort = false;
-    for event in events.take(LIMIT) {
+    for (source, event) in events.take(LIMIT) {
+        if source != generation {
+            complete |= event.is_err() || event.is_ok_and(|result| result.complete);
+            continue;
+        }
         match event {
             Err(e) => {
                 complete = true;
@@ -46,8 +52,10 @@ pub(super) fn drain(
             }
         }
     }
-    let mut result = result?;
-    if needs_sort && let Ok(rows) = &mut result {
+    if !complete && result.is_none() {
+        return None;
+    }
+    if needs_sort && let Some(Ok(rows)) = &mut result {
         rows.sort_by(|a, b| a.device_key.cmp(&b.device_key));
     }
     Some(Batch { result, complete })
@@ -56,7 +64,10 @@ pub(super) fn drain(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{BatteryValue, Detail};
+    use crate::{
+        app::worker::ScanResult,
+        model::{BatteryValue, Detail},
+    };
     use std::sync::mpsc;
     fn event(key: &str, n: u8, complete: bool) -> ScanResult {
         ScanResult {
@@ -97,6 +108,27 @@ mod tests {
         assert_eq!(expire_rows(&mut rows, resumed), (false, None));
     }
     #[test]
+    fn old_generation_cannot_replace_a_reconnected_device_or_stall_refresh() {
+        use battery_core::refresh::{RefreshState, Request};
+        let current = event("same-path", 81, false).values;
+        let stale = || (7, Ok(event("same-path", 12, false)));
+        assert!(drain(&current, 8, [stale()].into_iter()).is_none());
+        for end in [
+            Ok(event("same-path", 11, true)),
+            Err(io::Error::other("removed")),
+        ] {
+            let mut state = RefreshState::RescanQueued;
+            let batch = drain(&current, 8, [stale(), (7, end)].into_iter()).unwrap();
+            assert!(batch.result.is_none());
+            assert!(batch.complete && state.finish());
+            assert!(state.request(|r| r == Request::Rescan));
+        }
+        let fresh = (8, Ok(event("same-path", 82, false)));
+        let batch = drain(&current, 8, [fresh, stale()].into_iter()).unwrap();
+        assert_eq!(batch.result.unwrap().unwrap()[0].value_text(), "82%");
+        assert!(!batch.complete);
+    }
+    #[test]
     fn overflow_keeps_completion_and_orders_the_next_batch() {
         let (tx, rx) = mpsc::channel();
         for _ in 0..LIMIT - 2 {
@@ -106,17 +138,18 @@ mod tests {
         tx.send(Ok(event("b", 80, true))).unwrap();
         tx.send(Ok(event("b", 79, false))).unwrap();
         tx.send(Ok(event("a", 50, false))).unwrap();
-        let first = drain(&[], rx.try_iter()).unwrap();
+        let events = || rx.try_iter().map(|event| (1, event));
+        let first = drain(&[], 1, events()).unwrap();
         assert!(first.complete);
-        let rows = first.result.unwrap();
+        let rows = first.result.unwrap().unwrap();
         assert_eq!(rows.len(), 1);
         let anchor = rows[0].device_key.clone();
-        let next = drain(&rows, rx.try_iter()).unwrap();
+        let next = drain(&rows, 1, events()).unwrap();
         assert!(!next.complete);
-        let rows = next.result.unwrap();
+        let rows = next.result.unwrap().unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].device_key, anchor);
         assert_eq!(rows[1].value_text(), "79%");
-        assert!(drain(&rows, rx.try_iter()).is_none());
+        assert!(drain(&rows, 1, events()).is_none());
     }
 }

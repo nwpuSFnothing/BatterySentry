@@ -335,7 +335,7 @@ pub fn query(infos: &[Interface], catalog: &Catalog, publish: &impl Fn(Vec<Readi
         }
     }
 }
-pub use events::{Report, Reports};
+pub use events::{ListenerEvent, Report, Reports};
 
 /// Generic HID fallback only uses charge usages found in this collection's descriptor.
 pub fn standard_reading(i: &Interface) -> Reading {

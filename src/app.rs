@@ -56,6 +56,7 @@ struct App {
     cfg: Config,
     widget: widget::WidgetState,
     refresh_state: RefreshState,
+    generation: u64,
     taskbar: u32,
     scan_failed: bool,
     tray: Option<tray::TrayIcon>,
@@ -73,6 +74,7 @@ impl App {
             cfg: Config::load(),
             widget: widget::WidgetState::default(),
             refresh_state: RefreshState::default(),
+            generation: 0,
             taskbar: 0,
             scan_failed: false,
             tray: None,
@@ -121,7 +123,7 @@ impl App {
                     self.packs.active = source;
                     if reload {
                         self.packs.reload = ReloadStatus::Succeeded;
-                        self.refresh_state.invalidate();
+                        self.invalidate_connections();
                         self.refresh();
                     }
                 }
@@ -136,11 +138,35 @@ impl App {
         }
     }
 
+    fn invalidate_connections(&mut self) {
+        // Broadcast device changes do not identify a trustworthy HID path.
+        // Fence all old results immediately, before the debounced enumeration.
+        self.generation = self.generation.wrapping_add(1);
+        let notify = self.refresh_state == RefreshState::Idle || !self.readings.is_empty();
+        self.refresh_state.invalidate();
+        self.scan_failed = false;
+        if !self.readings.is_empty() {
+            self.readings.clear();
+            self.check_expiry();
+            self.invalidate_widget();
+        }
+        if notify {
+            self.publish_panel();
+        }
+    }
+
     fn refresh(&mut self) {
+        if matches!(
+            self.refresh_state,
+            RefreshState::Dirty | RefreshState::RunningDirty
+        ) {
+            // SAFETY: another refresh trigger already consumes this host's pending rescan.
+            unsafe { KillTimer(self.host, 2) };
+        }
         if self.refresh_state.request(|request| {
             self.worker
                 .as_ref()
-                .is_some_and(|worker| worker.request(request))
+                .is_some_and(|worker| worker.request(request, self.generation))
         }) {
             self.publish_panel();
         }
@@ -155,11 +181,25 @@ impl App {
 
     fn results(&mut self) {
         let Some(worker) = &self.worker else { return };
-        let Some(batch::Batch { result, complete }) =
-            batch::drain(&self.readings, std::iter::from_fn(|| worker.try_result()))
-        else {
+        let Some(batch::Batch { result, complete }) = batch::drain(
+            &self.readings,
+            self.generation,
+            std::iter::from_fn(|| worker.try_result()),
+        ) else {
             return;
         };
+        let follow_up = complete && self.refresh_state.finish();
+        if let Some(result) = result {
+            self.apply_readings(result, complete);
+        } else {
+            self.publish_panel();
+        }
+        if follow_up {
+            self.refresh();
+        }
+    }
+
+    fn apply_readings(&mut self, result: io::Result<Vec<Reading>>, complete: bool) {
         let failed = result.is_err();
         let mut values = result.unwrap_or_default();
         expire_and_schedule(self.host, &mut values);
@@ -175,13 +215,9 @@ impl App {
         self.scan_failed = failed;
         let changed = taskbar::widget::content_changed(&self.readings, &values);
         self.readings = values;
-        let follow_up = complete && self.refresh_state.finish();
         self.publish_panel();
         if changed {
             self.invalidate_widget();
-        }
-        if follow_up {
-            self.refresh();
         }
     }
 }
@@ -295,13 +331,20 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
                 _ => {}
             },
-            WM_DEVICECHANGE => {
-                SetTimer(app.host, 2, 1000, None);
-                app.refresh_state.invalidate();
+            WM_DEVICECHANGE
+                if hwnd == app.host
+                    && matches!(
+                        wp as u32,
+                        DBT_DEVNODES_CHANGED | DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE
+                    ) =>
+            {
+                app.invalidate_connections();
+                if SetTimer(app.host, 2, 1000, None) == 0 {
+                    app.refresh();
+                }
             }
-            WM_POWERBROADCAST if wp == 0x12 || wp == 7 => {
-                app.check_expiry();
-                app.refresh_state.invalidate();
+            WM_POWERBROADCAST if hwnd == app.host && (wp == 0x12 || wp == 7) => {
+                app.invalidate_connections();
                 app.refresh();
                 return 1;
             }

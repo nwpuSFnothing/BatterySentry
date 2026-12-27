@@ -176,7 +176,8 @@ impl App {
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             devices: self.readings.iter().map(device).collect(),
-            scanning: self.refresh_state.busy(),
+            // Include the hotplug debounce: an empty list is not yet a discovery result.
+            scanning: self.worker.is_some() && self.refresh_state != RefreshState::Idle,
             failed: self.scan_failed,
             interval: self.cfg.interval,
             packs: self.packs,

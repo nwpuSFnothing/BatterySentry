@@ -11,12 +11,34 @@ pub(super) struct DeviceStore {
     history: HashMap<DeviceId, (Reading, Instant)>,
 }
 impl DeviceStore {
-    pub fn clear_active(&mut self) {
-        self.history.clear();
-    }
     pub fn retain_connections(&mut self, paths: &HashMap<String, u64>) {
         self.passive
             .retain(|_, r| paths.get(&r.path) == Some(&r.generation));
+    }
+    /// A failed read closes this handle even if Windows reuses the path before
+    /// the next enumeration. Late failures must not retire a replacement.
+    pub fn disconnect(
+        &mut self,
+        paths: &mut HashMap<String, u64>,
+        path: &str,
+        generation: u64,
+        rows: &mut Vec<Reading>,
+    ) {
+        if paths.get(path) != Some(&generation) {
+            return;
+        }
+        paths.remove(path);
+        for (_, report) in self
+            .passive
+            .extract_if(|_, r| r.path == path && r.generation == generation)
+        {
+            let mut row = report.row;
+            row.observed_at = None;
+            row.value = None;
+            row.last_known = None;
+            row.detail = Detail::NoHidReport;
+            rows.push(row);
+        }
     }
     pub fn accept(&mut self, paths: &HashMap<String, u64>, report: Report) -> Option<Reading> {
         let id = &report.row.device_key;
@@ -170,6 +192,25 @@ mod ordering {
         store.accept(&paths, report(1, end, 80));
         store.overlay(&mut rows, &[], end + Duration::from_secs(1));
         assert_eq!(rows[&id].value_text(), "80%");
+    }
+    #[test]
+    fn read_error_retires_only_the_failed_listener_and_cannot_remove_its_replacement() {
+        let now = Instant::now();
+        let mut paths = HashMap::from([("path".into(), 1), ("other".into(), 2)]);
+        let mut store = DeviceStore::default();
+        let mut rows = Vec::new();
+        store.accept(&paths, report(1, now, 73)).unwrap();
+        store.disconnect(&mut paths, "path", 1, &mut rows);
+        assert_eq!(rows[0].value_text(), "--");
+        assert_eq!(rows[0].observed_at, None);
+        assert_eq!(paths.get("other"), Some(&2));
+        assert!(store.accept(&paths, report(1, now, 74)).is_none());
+        paths.insert("path".into(), 3);
+        let fresh = store.accept(&paths, report(3, now, 25)).unwrap();
+        store.disconnect(&mut paths, "path", 1, &mut rows);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(paths.get("path"), Some(&3));
+        assert_eq!(store.passive[&fresh.device_key].row, fresh);
     }
     #[test]
     fn queued_removal_rejects_old_report_even_after_reconnect() {
