@@ -1,6 +1,6 @@
 # BatterySentry
 
-[迁移计划与验收状态](docs/egui-migration-plan.md) · [设备支持](SUPPORTED_DEVICES.md) · [设备包维护](#设备包)
+[重构进度](docs/refactoring-progress.md) · [迁移计划与验收标准](docs/egui-migration-plan.md) · [设备支持](SUPPORTED_DEVICES.md) · [设备包维护](#设备包)
 
 ## 功能
 
