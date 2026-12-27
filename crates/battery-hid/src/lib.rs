@@ -9,5 +9,5 @@ mod receivers;
 mod scan;
 pub mod win;
 
-pub use hid::enumerate;
+pub use hid::{Shutdown, enumerate};
 pub use scan::{Scanner, scan};

@@ -13,6 +13,7 @@ fn fixture(kind: Kind) -> (Interface, Adapter<'static>) {
             output_len: 64,
             feature_len: 8,
             product: String::new(),
+            shutdown: None,
             battery_features: vec![],
         },
         Adapter {

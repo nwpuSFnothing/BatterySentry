@@ -111,6 +111,9 @@ pub fn run(args: &[String]) -> io::Result<()> {
             }
         };
         let mut state = app.borrow_mut();
+        if let Some(worker) = &state.worker {
+            worker.request_shutdown();
+        }
         if let Some(session) = state.frontend.take() {
             session.shutdown();
         }
@@ -123,9 +126,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
             tracker.shutdown();
         }
         // Stop worker before releasing App storage or the singleton mutex.
-        if let Some(worker) = state.worker.take() {
-            worker.shutdown();
-        }
+        drop(state.worker.take());
         drop(state);
         drop(app);
         drop(mutex);

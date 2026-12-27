@@ -1,5 +1,12 @@
 use super::*;
+
+#[cfg(test)]
+mod tests;
+
 pub struct Transport {
+    // One reusable event for both handles: allow moving, never concurrent use.
+    _single_owner: std::marker::PhantomData<std::cell::Cell<()>>,
+    shutdown: Option<Shutdown>,
     reader: Handle,
     writer: Handle,
     event: Handle,
@@ -11,6 +18,7 @@ impl Transport {
         if i.battery_features.is_empty() {
             return Ok(None);
         }
+        Shutdown::check(self.shutdown.as_ref())?;
         let handle = open(&i.path, 0, 0)?;
         let descriptor = Descriptor::load(handle.raw())?;
         for usage in &i.battery_features {
@@ -46,6 +54,7 @@ impl Transport {
 
     /// Input-only collections do not require write access. Feature-only collections may open with access 0.
     pub fn open_collection(i: &Interface) -> io::Result<Self> {
+        Shutdown::check(i.shutdown.as_ref())?;
         let reader = open(
             &i.path,
             if i.input_len == 0 { 0 } else { GENERIC_READ },
@@ -54,11 +63,12 @@ impl Transport {
         .or_else(|_| open(&i.path, 0, FILE_FLAG_OVERLAPPED))?;
         let writer = open(&i.path, GENERIC_READ | GENERIC_WRITE, FILE_FLAG_OVERLAPPED)
             .or_else(|_| open(&i.path, 0, FILE_FLAG_OVERLAPPED))?;
-        Self::from_handles(reader, writer, usize::from(i.input_len))
+        Self::from_handles(reader, writer, usize::from(i.input_len), i.shutdown.clone())
     }
 
     /// Executes one operation; the existing finish() owns cancellation/completion discipline.
     fn transfer(&self, ioctl: Option<u32>, input: &[u8], output: &mut [u8]) -> io::Result<u32> {
+        self.prepare()?;
         let mut overlapped = OVERLAPPED {
             hEvent: self.event.raw(),
             ..Default::default()
@@ -67,7 +77,6 @@ impl Transport {
         // SAFETY: buffers and OVERLAPPED live through finish, including cancellation.
         // Input and output are distinct allocations. This transport runs sequentially on its owner thread.
         unsafe {
-            ResetEvent(self.event.raw());
             let completed = match ioctl {
                 Some(code) => DeviceIoControl(
                     self.writer.raw(),
@@ -146,49 +155,91 @@ impl Transport {
     }
 
     pub fn open(i: &Interface) -> io::Result<Self> {
+        Shutdown::check(i.shutdown.as_ref())?;
         let reader = open(&i.path, GENERIC_READ, FILE_FLAG_OVERLAPPED)?;
         let writer = open(&i.path, GENERIC_READ | GENERIC_WRITE, FILE_FLAG_OVERLAPPED)?;
-        Self::from_handles(reader, writer, usize::from(i.input_len))
+        Self::from_handles(reader, writer, usize::from(i.input_len), i.shutdown.clone())
     }
 
-    fn from_handles(reader: Handle, writer: Handle, input_len: usize) -> io::Result<Self> {
+    fn from_handles(
+        reader: Handle,
+        writer: Handle,
+        input_len: usize,
+        shutdown: Option<Shutdown>,
+    ) -> io::Result<Self> {
         // SAFETY: creates an owned manual-reset event for sequential I/O on these handles.
         let event = unsafe { Handle::new(CreateEventW(ptr::null(), 1, 0, ptr::null()))? };
         Ok(Self {
+            _single_owner: std::marker::PhantomData,
+            shutdown,
             reader,
             writer,
             event,
             input_len,
         })
     }
+    fn prepare(&self) -> io::Result<()> {
+        Shutdown::check(self.shutdown.as_ref())?;
+        // SAFETY: the preceding operation completed before reusing this owned event.
+        if unsafe { ResetEvent(self.event.raw()) } == 0 {
+            return Err(error("Reset HID event"));
+        }
+        Ok(())
+    }
     fn finish(&self, h: HANDLE, ov: &mut OVERLAPPED, timeout: Duration) -> io::Result<Option<u32>> {
-        // SAFETY: caller keeps buffer and OVERLAPPED alive; cancellation is followed
-        // by a completion wait so no kernel operation retains a freed address.
+        let handles = [
+            self.event.raw(),
+            self.shutdown
+                .as_ref()
+                .map_or(ptr::null_mut(), Shutdown::event),
+        ];
+        let count = if self.shutdown.is_some() { 2 } else { 1 };
+        // SAFETY: the request owns its buffers, event and OVERLAPPED until the
+        // blocking completion below. Even ERROR_NOT_FOUND from CancelIoEx can
+        // mean completion won the race; never return on cancellation alone.
         unsafe {
-            let wait = WaitForSingleObject(
-                self.event.raw(),
-                timeout.as_millis().max(1).min(u128::from(u32::MAX - 1)) as u32,
+            let wait = WaitForMultipleObjects(
+                count,
+                handles.as_ptr(),
+                0,
+                timeout.as_millis().clamp(1, u128::from(u32::MAX - 1)) as u32,
             );
-            let mut count = 0;
-            if wait == WAIT_OBJECT_0 {
-                if GetOverlappedResult(h, ov, &mut count, 0) != 0 {
-                    return Ok(Some(count));
-                }
-                return Err(error("Complete HID I/O"));
-            }
-            CancelIoEx(h, ov);
-            GetOverlappedResult(h, ov, &mut count, 1);
-            if wait == WAIT_TIMEOUT {
-                Ok(None)
+            let wait_error = (wait == WAIT_FAILED).then(io::Error::last_os_error);
+            let cancelled = wait != WAIT_OBJECT_0 && CancelIoEx(h, ov) != 0;
+            let mut bytes = 0;
+            let result = if GetOverlappedResult(h, ov, &mut bytes, 1) != 0 {
+                Ok(bytes)
             } else {
-                Err(error("Wait for HID I/O"))
+                Err(io::Error::last_os_error())
+            };
+            if let Some(err) = wait_error {
+                return Err(err);
             }
+            Self::completion(wait, cancelled, result)
+        }
+    }
+
+    fn completion(wait: u32, cancelled: bool, result: io::Result<u32>) -> io::Result<Option<u32>> {
+        match result {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if cancelled && e.raw_os_error() == Some(ERROR_OPERATION_ABORTED as i32) => {
+                if wait == WAIT_TIMEOUT {
+                    Ok(None)
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::Interrupted,
+                        "HID scanner stopping",
+                    ))
+                }
+            }
+            Err(e) => Err(e),
         }
     }
     pub fn read(&self, timeout: Duration) -> io::Result<Option<Vec<u8>>> {
         if self.input_len == 0 {
             return Ok(None);
         }
+        self.prepare()?;
         let mut buffer = vec![0; self.input_len];
         let mut ov = OVERLAPPED {
             hEvent: self.event.raw(),
@@ -197,7 +248,6 @@ impl Transport {
         let mut count = 0;
         // SAFETY: buffer and OVERLAPPED live until completion or completed cancellation.
         unsafe {
-            ResetEvent(self.event.raw());
             if ReadFile(
                 self.reader.raw(),
                 buffer.as_mut_ptr(),
@@ -219,6 +269,7 @@ impl Transport {
         Ok(Some(buffer))
     }
     pub fn write(&self, buffer: &[u8]) -> io::Result<()> {
+        self.prepare()?;
         let mut ov = OVERLAPPED {
             hEvent: self.event.raw(),
             ..Default::default()
@@ -226,7 +277,6 @@ impl Transport {
         let mut count = 0;
         // SAFETY: separate write handle, immutable buffer held until I/O completes.
         unsafe {
-            ResetEvent(self.event.raw());
             // hidclass.h: HID_IN_CTL_CODE(101), equivalent to HidD_SetOutputReport.
             // These two allow-listed receivers use the control pipe. Unlike the
             // synchronous HidD helper, DeviceIoControl gives us cancellable I/O.

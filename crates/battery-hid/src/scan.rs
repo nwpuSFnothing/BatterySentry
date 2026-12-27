@@ -15,6 +15,7 @@ mod store;
 #[derive(Debug, Default)]
 pub struct Scanner {
     catalog: Catalog,
+    shutdown: Option<hid::Shutdown>,
     identities: HashMap<String, CachedIdentity>,
     interfaces: Option<(Vec<Interface>, Instant)>,
     reports: crate::receivers::Reports,
@@ -28,6 +29,12 @@ impl Scanner {
         Self {
             catalog: Catalog::startup(),
             ..Self::default()
+        }
+    }
+    pub fn with_shutdown(shutdown: hid::Shutdown) -> Self {
+        Self {
+            shutdown: Some(shutdown),
+            ..Self::new()
         }
     }
     pub fn external_pack_files(&self) -> Option<usize> {
@@ -51,8 +58,9 @@ impl Scanner {
                 infos.clone()
             }
             _ => {
-                let mut infos =
-                    hid::enumerate_matching(|vid, pid| self.catalog.candidate(vid, pid))?;
+                let mut infos = hid::enumerate_matching(self.shutdown.as_ref(), |vid, pid| {
+                    self.catalog.candidate(vid, pid)
+                })?;
                 infos.sort_by(|a, b| a.path.cmp(&b.path));
                 infos.dedup_by(|a, b| a.path == b.path);
                 self.standard_interfaces = None;
@@ -77,6 +85,7 @@ impl Scanner {
         let catalog = &self.catalog;
         let identities = &self.identities;
         let mut next_identities = Vec::new();
+        let shutdown = self.shutdown.as_ref();
         let standard_interfaces = self.standard_interfaces.clone();
         let mut next_standard = None;
         thread::scope(|scope| -> io::Result<()> {
@@ -118,15 +127,16 @@ impl Scanner {
             thread::Builder::new()
                 .name("standard-hid-battery".into())
                 .spawn_scoped(scope, move || {
-                    let interfaces =
-                        match standard_interfaces.map_or_else(|| discover_standard(catalog), Ok) {
-                            Ok(interfaces) => interfaces,
-                            Err(error) => {
-                                // Do not cache a failed discovery as an empty descriptor list.
-                                eprintln!("Standard HID discovery failed: {error}");
-                                return;
-                            }
-                        };
+                    let interfaces = match standard_interfaces
+                        .map_or_else(|| discover_standard(catalog, shutdown), Ok)
+                    {
+                        Ok(interfaces) => interfaces,
+                        Err(error) => {
+                            // Do not cache a failed discovery as an empty descriptor list.
+                            eprintln!("Standard HID discovery failed: {error}");
+                            return;
+                        }
+                    };
                     for i in &interfaces {
                         let reading = crate::receivers::standard_reading(i);
                         let _ = generic.send(Message::Value(reading, Instant::now()));
@@ -192,13 +202,16 @@ impl Scanner {
     }
     pub fn scan_with(&mut self, mut publish: impl FnMut(Reading)) -> io::Result<Vec<Reading>> {
         let now = Instant::now();
+        hid::Shutdown::check(self.shutdown.as_ref())?;
         let interfaces = self.discover(now)?;
+        hid::Shutdown::check(self.shutdown.as_ref())?;
         self.identities
             .retain(|path, _| interfaces.iter().any(|i| &i.path == path));
         self.reports.sync(&interfaces)?;
         self.store.retain_connections(&self.reports.paths);
         let mut values = HashMap::new();
         self.execute(&interfaces, now, &mut values, &mut publish)?;
+        hid::Shutdown::check(self.shutdown.as_ref())?;
         if self
             .xbox_checked
             .is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(60))
@@ -220,8 +233,12 @@ impl Scanner {
     }
 }
 
-fn discover_standard(catalog: &Catalog) -> io::Result<Vec<Interface>> {
-    let mut interfaces = hid::enumerate_matching(|vid, pid| !catalog.candidate(vid, pid))?;
+fn discover_standard(
+    catalog: &Catalog,
+    shutdown: Option<&hid::Shutdown>,
+) -> io::Result<Vec<Interface>> {
+    let mut interfaces =
+        hid::enumerate_matching(shutdown, |vid, pid| !catalog.candidate(vid, pid))?;
     interfaces
         .retain(|i| !i.battery_features.is_empty() && !i.path.to_ascii_lowercase().contains("bth"));
     Ok(interfaces)
@@ -278,6 +295,7 @@ mod regression {
             output_len: 64,
             feature_len: 0,
             product: String::new(),
+            shutdown: None,
             battery_features: vec![],
         };
         let mut scanner = Scanner::default();
@@ -338,6 +356,20 @@ mod regression {
         assert_eq!(rows[1].device_key, DeviceId::from("usb:r:slot:2"));
     }
 
+    #[test]
+    fn shutdown_prevents_discovery_and_publication() {
+        let signal = hid::Shutdown::new().unwrap();
+        let mut scanner = Scanner {
+            shutdown: Some(signal.clone()),
+            ..Scanner::default()
+        };
+        signal.request().unwrap();
+        let err = scanner
+            .scan_with(|_| panic!("published after shutdown"))
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert!(scanner.interfaces.is_none());
+    }
     #[test]
     fn same_path_reenumeration_drops_history_before_the_first_query() {
         let mut scanner = Scanner::default();

@@ -41,6 +41,7 @@ mod tests {
             output_len: 64,
             feature_len: 0,
             product: String::new(),
+            shutdown: None,
             battery_features: vec![],
         };
         let logi = |instance, mi| Interface {

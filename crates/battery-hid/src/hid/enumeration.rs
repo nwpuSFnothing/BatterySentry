@@ -7,9 +7,13 @@ impl Drop for DeviceSet {
     }
 }
 pub fn enumerate() -> io::Result<Vec<Interface>> {
-    enumerate_matching(|_, _| true)
+    enumerate_matching(None, |_, _| true)
 }
-pub fn enumerate_matching(accept: impl Fn(u16, u16) -> bool) -> io::Result<Vec<Interface>> {
+pub fn enumerate_matching(
+    shutdown: Option<&Shutdown>,
+    accept: impl Fn(u16, u16) -> bool,
+) -> io::Result<Vec<Interface>> {
+    Shutdown::check(shutdown)?;
     // SAFETY: sized output structures and aligned buffers with explicit byte capacities.
     unsafe {
         let mut guid = GUID::from_u128(0);
@@ -26,6 +30,7 @@ pub fn enumerate_matching(accept: impl Fn(u16, u16) -> bool) -> io::Result<Vec<I
         let set = DeviceSet(set);
         let mut out = Vec::new();
         for index in 0.. {
+            Shutdown::check(shutdown)?;
             let mut data = SP_DEVICE_INTERFACE_DATA {
                 cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
                 ..Default::default()
@@ -81,14 +86,15 @@ pub fn enumerate_matching(accept: impl Fn(u16, u16) -> bool) -> io::Result<Vec<I
             {
                 continue;
             }
-            if let Ok(iface) = inspect(&path) {
+            if let Ok(iface) = inspect(&path, shutdown) {
                 out.push(iface);
             }
         }
         Ok(out)
     }
 }
-fn inspect(path: &str) -> io::Result<Interface> {
+fn inspect(path: &str, shutdown: Option<&Shutdown>) -> io::Result<Interface> {
+    Shutdown::check(shutdown)?;
     let h = open(path, 0, 0)?;
     // SAFETY: valid handle, initialized output structs; preparsed allocation is freed.
     unsafe {
@@ -116,6 +122,7 @@ fn inspect(path: &str) -> io::Result<Interface> {
             .position(|c| *c == 0)
             .unwrap_or(product.len());
         Ok(Interface {
+            shutdown: shutdown.cloned(),
             path: path.into(),
             vid: a.VendorID,
             pid: a.ProductID,

@@ -1,8 +1,10 @@
 //! Overlapped HID transport. Each request owns its buffers until completed cancellation.
 mod enumeration;
+mod shutdown;
 mod transport;
 use crate::win::{Handle, error, wide};
 pub use enumeration::{enumerate, enumerate_matching};
+pub use shutdown::Shutdown;
 use std::{
     io,
     mem::size_of,
@@ -21,6 +23,7 @@ use windows_sys::{
 };
 #[derive(Debug, Clone)]
 pub struct Interface {
+    pub(crate) shutdown: Option<Shutdown>,
     pub path: String,
     pub vid: u16,
     pub pid: u16,

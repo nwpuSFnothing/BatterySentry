@@ -29,6 +29,7 @@ pub(super) struct ScanResult {
 pub(super) type Event = (u64, io::Result<ScanResult>);
 
 pub(super) struct Worker {
+    shutdown: battery_hid::Shutdown,
     commands: Sender<Work>,
     results: Receiver<Event>,
     pub(super) packs: Receiver<(bool, io::Result<PackSource>)>,
@@ -41,12 +42,14 @@ impl Worker {
         let (updates, packs) = mpsc::channel();
         let address = hwnd as usize;
         let wake = commands.clone();
+        let shutdown = battery_hid::Shutdown::new()?;
+        let stop = shutdown.clone();
         let join = thread::Builder::new()
             .name("battery-reader".into())
             .spawn(move || {
-                let mut scanner = battery_hid::Scanner::new();
+                let mut scanner = battery_hid::Scanner::with_shutdown(stop.clone());
                 let report_packs = |result, reload: bool| {
-                    if updates.send((reload, result)).is_ok() {
+                    if !stop.requested() && updates.send((reload, result)).is_ok() {
                         // SAFETY: the message carries no data; the channel owns the result.
                         unsafe {
                             PostMessageW(address as HWND, WM_PACKS, 0, 0);
@@ -61,6 +64,9 @@ impl Worker {
                 // never to the host generation at the time it is dequeued.
                 let mut generation = 0;
                 let publish = |generation, value| {
+                    if stop.requested() {
+                        return;
+                    }
                     if tx
                         .send((
                             generation,
@@ -78,6 +84,9 @@ impl Worker {
                     }
                 };
                 while let Ok(work) = rx.recv() {
+                    if stop.requested() {
+                        break;
+                    }
                     match work {
                         Work::Stop => break,
                         Work::Reload => {
@@ -106,7 +115,7 @@ impl Worker {
                             values,
                             complete: true,
                         });
-                    if tx.send((generation, values)).is_err() {
+                    if stop.requested() || tx.send((generation, values)).is_err() {
                         break;
                     }
                     // SAFETY: no pointer payload is sent. A destroyed HWND simply rejects it.
@@ -116,6 +125,7 @@ impl Worker {
                 }
             })?;
         Ok(Self {
+            shutdown,
             commands,
             results,
             packs,
@@ -133,15 +143,18 @@ impl Worker {
         self.results.try_recv().ok()
     }
 
-    pub(super) fn shutdown(mut self) {
-        let _ = self.commands.send(Work::Stop);
-        if let Some(join) = self.join.take() {
-            let _ = join.join();
+    pub(super) fn request_shutdown(&self) {
+        if let Err(err) = self.shutdown.request() {
+            eprintln!("HID shutdown: {err}");
         }
+        let _ = self.commands.send(Work::Stop);
     }
 }
 impl Drop for Worker {
     fn drop(&mut self) {
-        let _ = self.commands.send(Work::Stop);
+        self.request_shutdown();
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
     }
 }
