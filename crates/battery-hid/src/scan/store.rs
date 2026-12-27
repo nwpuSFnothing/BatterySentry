@@ -2,11 +2,7 @@ use crate::{
     model::{Detail, DeviceId, Reading},
     receivers::Report,
 };
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
-const TTL: Duration = Duration::from_secs(1800);
+use std::{collections::HashMap, time::Instant};
 
 /// Owned by the scanner. Neither the HID reader nor the window writes this state.
 #[derive(Debug, Default)]
@@ -51,13 +47,15 @@ impl DeviceStore {
             return false;
         }
         if row.value.is_some() {
+            row.observed_at = Some(at);
             row.last_known = None;
             self.history.insert(id.clone(), (row.clone(), at));
             self.passive.remove(id);
         } else if let Some((last, observed)) = self.history.get(id) {
             let age = at.saturating_duration_since(*observed);
-            row.last_known = last.value.filter(|_| age <= TTL);
-            if row.last_known.is_some() {
+            row.observed_at = Some(*observed);
+            row.last_known = last.value;
+            if !row.expire(at) && row.last_known.is_some() {
                 row.detail = Detail::Cached {
                     seconds: age.as_secs(),
                 };
@@ -73,12 +71,9 @@ impl DeviceStore {
     ) {
         self.history.retain(|id, (old, at)| {
             let age = now.saturating_duration_since(*at);
-            if age > TTL {
-                if let Some(row) = values.get_mut(id)
-                    && row.value.is_none()
-                {
-                    row.last_known = None;
-                    row.detail = Detail::Expired;
+            if age > Reading::TTL {
+                if let Some(row) = values.get_mut(id) {
+                    row.expire(now);
                 }
                 return false;
             }
@@ -101,7 +96,9 @@ impl DeviceStore {
             values.insert(id.clone(), cached);
             true
         });
-        for (id, r) in &self.passive {
+        for (id, r) in &mut self.passive {
+            // Keep the ordering watermark until disconnection, not the old value.
+            r.row.expire(now);
             values.insert(id.clone(), r.row.clone());
         }
     }
@@ -121,6 +118,7 @@ mod ordering {
             name: "fixture".into(),
             identity: String::new(),
             value: Some(BatteryValue::Percent(n)),
+            observed_at: None,
             last_known: None,
             detail: Detail::Connected,
         }
@@ -145,8 +143,33 @@ mod ordering {
             path: "path".into(),
             generation,
             at,
-            row: sample(n),
+            row: Reading {
+                observed_at: Some(at),
+                ..sample(n)
+            },
         }
+    }
+    #[test]
+    fn passive_silence_expires_even_when_the_collection_stays_open() {
+        let mut store = DeviceStore::default();
+        let paths = HashMap::from([("path".into(), 1)]);
+        let now = Instant::now();
+        let end = now + Reading::TTL;
+        let mut rows = HashMap::new();
+        let id = store.accept(&paths, report(1, now, 80)).unwrap().device_key;
+        store.overlay(&mut rows, &[], end);
+        assert_eq!(rows[&id].value_text(), "80%");
+        store.overlay(&mut rows, &[], end + Duration::from_millis(1));
+        assert_eq!(rows[&id].detail, Detail::Expired);
+        assert_eq!(rows[&id].value_text(), "--");
+        assert!(
+            store
+                .accept(&paths, report(1, now - Duration::from_millis(1), 90))
+                .is_none()
+        );
+        store.accept(&paths, report(1, end, 80));
+        store.overlay(&mut rows, &[], end + Duration::from_secs(1));
+        assert_eq!(rows[&id].value_text(), "80%");
     }
     #[test]
     fn queued_removal_rejects_old_report_even_after_reconnect() {
@@ -161,7 +184,10 @@ mod ordering {
         assert!(store.passive.is_empty());
         paths.insert("path".into(), 2);
         assert!(store.accept(&paths, rx.recv().unwrap()).is_none());
-        assert_eq!(store.accept(&paths, report(2, now, 81)), Some(sample(81)));
+        assert_eq!(
+            store.accept(&paths, report(2, now, 81)),
+            Some(report(2, now, 81).row)
+        );
     }
     #[test]
     fn reordered_active_results_do_not_replace_a_newer_observation() {
@@ -186,10 +212,13 @@ mod ordering {
         let new = old + Duration::from_millis(1);
         let paths = HashMap::from([("path".into(), 1)]);
         let mut snapshot = HashMap::from([(sample(80).device_key, sample(80))]);
-        assert_eq!(store.accept(&paths, report(1, new, 79)), Some(sample(79)));
+        assert_eq!(
+            store.accept(&paths, report(1, new, 79)),
+            Some(report(1, new, 79).row)
+        );
         assert!(store.accept(&paths, report(1, old, 80)).is_none());
         assert!(!store.active(&mut sample(80), old));
         store.overlay(&mut snapshot, &[], new);
-        assert_eq!(snapshot[&sample(80).device_key], sample(79));
+        assert_eq!(snapshot[&sample(80).device_key], report(1, new, 79).row);
     }
 }

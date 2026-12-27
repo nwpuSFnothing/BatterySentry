@@ -85,6 +85,7 @@ mod tests {
             name: "Mouse".into(),
             identity: String::new(),
             value: Some(BatteryValue::Percent(42)),
+            observed_at: None,
             last_known: None,
             detail: Detail::Connected,
         }

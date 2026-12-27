@@ -37,6 +37,7 @@ use windows_sys::Win32::{
 };
 use worker::Worker;
 
+const EXPIRY_TIMER: usize = 9;
 const CLASS: &str = "BatterySentry.Host";
 const WM_RESULTS: u32 = WM_APP + 2;
 const WM_OPEN: u32 = WM_APP + 3;
@@ -145,6 +146,13 @@ impl App {
         }
     }
 
+    fn check_expiry(&mut self) {
+        if expire_and_schedule(self.host, &mut self.readings) {
+            self.invalidate_widget();
+            self.publish_panel();
+        }
+    }
+
     fn results(&mut self) {
         let Some(worker) = &self.worker else { return };
         let Some(batch::Batch { result, complete }) =
@@ -152,11 +160,19 @@ impl App {
         else {
             return;
         };
-        if !complete && result.as_ref().is_ok_and(|values| values == &self.readings) {
-            return;
+        let failed = result.is_err();
+        let mut values = result.unwrap_or_default();
+        expire_and_schedule(self.host, &mut values);
+        // A new measurement with unchanged content only renews the local timer.
+        if !complete && !self.scan_failed && values.len() == self.readings.len() {
+            for (old, new) in self.readings.iter_mut().zip(&values) {
+                old.observed_at = new.observed_at;
+            }
+            if values == self.readings {
+                return;
+            }
         }
-        self.scan_failed = result.is_err();
-        let values = result.unwrap_or_default();
+        self.scan_failed = failed;
         let changed = taskbar::widget::content_changed(&self.readings, &values);
         self.readings = values;
         let follow_up = complete && self.refresh_state.finish();
@@ -168,6 +184,30 @@ impl App {
             self.refresh();
         }
     }
+}
+
+fn expire_rows(rows: &mut [Reading], now: Instant) -> (bool, Option<Duration>) {
+    let mut changed = false;
+    for row in rows.iter_mut() {
+        changed |= row.expire(now);
+    }
+    let next = rows.iter().filter_map(Reading::valid_through).min();
+    (changed, next.map(|end| end.saturating_duration_since(now)))
+}
+
+fn expire_and_schedule(host: HWND, rows: &mut [Reading]) -> bool {
+    let (changed, next) = expire_rows(rows, Instant::now());
+    // SAFETY: the host thread owns this timer. Recheck after the inclusive
+    // TTL boundary, independently of any blocked scanner or open UI.
+    unsafe {
+        KillTimer(host, EXPIRY_TIMER);
+        if let Some(delay) = next
+            && SetTimer(host, EXPIRY_TIMER, delay.as_millis() as u32 + 1, None) == 0
+        {
+            eprintln!("{}", error("Schedule battery expiry"));
+        }
+    }
+    changed
 }
 
 fn scale(n: i32, dpi: u32) -> i32 {
@@ -186,7 +226,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let mut class = [0u16; 64];
             let len = GetClassNameW(hwnd, class.as_mut_ptr(), 64);
             if len > 0 && String::from_utf16_lossy(&class[..len as usize]) == CLASS {
-                for timer in [1, 2, 3, 4, 7, frontend::TIMER] {
+                for timer in [1, 2, 3, 4, 7, frontend::TIMER, EXPIRY_TIMER] {
                     KillTimer(hwnd, timer);
                 }
                 PostQuitMessage(0);
@@ -236,6 +276,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             frontend::MESSAGE if hwnd == app.host => app.pump_panel(),
             WM_TIMER if hwnd == app.host => match wp {
                 frontend::TIMER => app.pump_panel(),
+                EXPIRY_TIMER => app.check_expiry(),
                 7 | 3 => {
                     KillTimer(hwnd, wp);
                     app.request_layout();
@@ -259,6 +300,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 app.refresh_state.invalidate();
             }
             WM_POWERBROADCAST if wp == 0x12 || wp == 7 => {
+                app.check_expiry();
                 app.refresh_state.invalidate();
                 app.refresh();
                 return 1;

@@ -252,6 +252,7 @@ impl App {
     }
 
     pub(super) fn open_frontend(&mut self, toggle: bool) {
+        self.check_expiry();
         if let Some(s) = self.frontend.as_mut() {
             match s.phase {
                 Phase::Closing | Phase::Toggling => s.reopen = true,
@@ -414,6 +415,7 @@ mod tests {
             name: "Mouse".into(),
             identity: "serial".into(),
             value: None,
+            observed_at: None,
             last_known: Some(BatteryValue::Level(BatteryLevel::Low)),
             detail: Detail::Cached { seconds: 5 },
         };

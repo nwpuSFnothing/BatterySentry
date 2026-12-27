@@ -53,12 +53,34 @@ impl std::fmt::Display for DeviceId {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reading {
+    /// Last actual battery measurement, never the time a cached value was replayed.
+    pub observed_at: Option<std::time::Instant>,
     pub device_key: DeviceId,
     pub last_known: Option<BatteryValue>,
     pub name: String,
     pub identity: String,
     pub value: Option<BatteryValue>,
     pub detail: Detail,
+}
+
+impl Reading {
+    pub const TTL: std::time::Duration = std::time::Duration::from_secs(1800);
+
+    /// The observation is still valid at exactly TTL.
+    pub fn valid_through(&self) -> Option<std::time::Instant> {
+        self.observed_at.map(|at| at + Self::TTL)
+    }
+
+    pub fn expire(&mut self, now: std::time::Instant) -> bool {
+        if self.valid_through().is_none_or(|end| now <= end) {
+            return false;
+        }
+        self.observed_at = None;
+        self.value = None;
+        self.last_known = None;
+        self.detail = Detail::Expired;
+        true
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

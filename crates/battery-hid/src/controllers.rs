@@ -103,6 +103,7 @@ pub fn read(interfaces: &[Interface]) -> Vec<Reading> {
                 name: format!("Xbox Controller {}", slot + 1),
                 identity: "XInput".into(),
                 value: Some(BatteryValue::Level(level)),
+                observed_at: None,
                 last_known: None,
                 detail: crate::model::Detail::LevelOnly,
             })

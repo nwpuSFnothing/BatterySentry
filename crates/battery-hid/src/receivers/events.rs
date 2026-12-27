@@ -9,7 +9,7 @@ use std::{
     io,
     sync::{Arc, mpsc},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -198,6 +198,50 @@ pub struct Report {
 
 type Notify = Arc<dyn Fn() + Send + Sync>;
 type Collection = (Interface, u64);
+
+#[derive(Default)]
+struct LastSample {
+    sample: Option<Sample>,
+    observed_at: Option<Instant>,
+}
+
+impl LastSample {
+    fn update(&mut self, kind: Format, bytes: &[u8], now: Instant) -> Option<Sample> {
+        let sample = decode(kind, bytes, self.sample)?;
+        // Connection/charging packets may reuse the previous percentage. Only
+        // fresh measurements, even identical ones, extend its validity.
+        let fresh = match (kind, bytes) {
+            (Format::Steam, [0x79 | 0x46, ..])
+            | (Format::Jbl, [9, ..])
+            | (Format::Flight, [0xfb, 0x0a, ..]) => false,
+            (Format::Flight, [0xfb, 9, ..]) | (Format::Pulse, [0xb0, _, _, 0x80, ..]) => {
+                !sample.stale && sample.percent.is_none()
+            }
+            _ => !sample.stale,
+        };
+        if fresh {
+            self.observed_at = sample.value().map(|_| now);
+        } else if self.sample == Some(sample) {
+            return None;
+        }
+        self.sample = Some(sample);
+        Some(sample)
+    }
+}
+
+#[test]
+fn status_packets_do_not_extend_battery_lifetime_but_matching_measurements_do() {
+    let mut last = LastSample::default();
+    let now = Instant::now();
+    let later = now + Duration::from_secs(90);
+    last.update(Format::Jbl, &[8, 74], now).unwrap();
+    last.update(Format::Jbl, &[9, 0], later).unwrap();
+    last.update(Format::Jbl, &[9, 1], later).unwrap();
+    assert_eq!(last.observed_at, Some(now));
+    last.update(Format::Jbl, &[8, 74], later).unwrap();
+    assert_eq!(last.observed_at, Some(later));
+}
+
 #[derive(Default)]
 pub struct Reports {
     sender: Option<mpsc::Sender<Option<Vec<Collection>>>>,
@@ -245,13 +289,8 @@ impl Reports {
                 thread::Builder::new()
                     .name("battery-reports".into())
                     .spawn(move || {
-                        let mut active: Vec<(
-                            Collection,
-                            Transport,
-                            Format,
-                            Option<Sample>,
-                            String,
-                        )> = Vec::new();
+                        let mut active: Vec<(Collection, Transport, Format, LastSample, String)> =
+                            Vec::new();
                         loop {
                             let update = if active.is_empty() {
                                 match rx.recv() {
@@ -279,7 +318,7 @@ impl Reports {
                                             (info, generation),
                                             t,
                                             kind,
-                                            None,
+                                            LastSample::default(),
                                             title(kind, &[]).into(),
                                         ));
                                     }
@@ -291,7 +330,8 @@ impl Reports {
                                     Ok(None) => return true,
                                     Err(_) => return false,
                                 };
-                                let Some(sample) = decode(*k, &bytes, *previous) else {
+                                let at = Instant::now();
+                                let Some(sample) = previous.update(*k, &bytes, at) else {
                                     return true;
                                 };
                                 let next_name = if matches!(k, Format::Beken) {
@@ -299,25 +339,23 @@ impl Reports {
                                 } else {
                                     name.as_str()
                                 };
-                                if Some(sample) == *previous && next_name == name {
-                                    return true;
+                                if next_name != name {
+                                    *name = next_name.to_owned();
                                 }
-                                let next_name = next_name.to_owned();
-                                *name = next_name;
-                                *previous = Some(sample);
                                 let slot = if matches!(k, Format::Steam) {
                                     format!("slot:{}", path_number(&i.path, "&mi_").unwrap_or(0))
                                 } else {
                                     "device".into()
                                 };
-                                let value = reading(i, &slot, name, sample);
+                                let mut value = reading(i, &slot, name, sample);
+                                value.observed_at = previous.observed_at;
                                 deliver(
                                     &out,
                                     notify.as_ref(),
                                     Report {
                                         path: i.path.clone(),
                                         generation: *generation,
-                                        at: std::time::Instant::now(),
+                                        at,
                                         row: value,
                                     },
                                 );
@@ -358,6 +396,7 @@ fn idle_report_is_queued_before_wakeup_without_refresh() {
         name: String::new(),
         identity: String::new(),
         value: Some(crate::model::BatteryValue::Percent(79)),
+        observed_at: None,
         last_known: None,
         detail: crate::model::Detail::Connected,
     };

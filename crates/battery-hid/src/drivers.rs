@@ -113,6 +113,7 @@ pub(crate) fn scan_interface(
     let mut identity_cache = cached.cloned();
     let mut reading = Reading {
         device_key: iface.path.clone().into(),
+        observed_at: None,
         last_known: None,
         name: cached.and_then(|c| c.identity.as_ref()).map_or_else(
             || format!("{} Device", driver.brand),

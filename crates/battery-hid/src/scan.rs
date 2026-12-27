@@ -196,7 +196,8 @@ impl Scanner {
             self.xbox_checked = Some(now);
         }
         if self.xbox_receiver {
-            for reading in crate::controllers::read(&interfaces) {
+            for mut reading in crate::controllers::read(&interfaces) {
+                reading.observed_at = reading.value.map(|_| Instant::now());
                 values.insert(reading.device_key.clone(), reading);
             }
         }
@@ -236,6 +237,7 @@ mod regression {
             name: "Same model".into(),
             identity: String::new(),
             value,
+            observed_at: None,
             last_known: None,
             detail: crate::model::Detail::NoReply,
         }

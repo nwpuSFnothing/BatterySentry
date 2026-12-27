@@ -66,10 +66,35 @@ mod tests {
                 name: key.into(),
                 identity: String::new(),
                 value: Some(BatteryValue::Percent(n)),
+                observed_at: None,
                 last_known: None,
                 detail: Detail::Connected,
             }],
         }
+    }
+    #[test]
+    fn deadlines_advance_without_a_scan_or_panel_and_catch_up_after_sleep() {
+        use super::super::expire_rows;
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let gap = Duration::from_secs(60);
+        let end = start + Reading::TTL;
+        let mut rows = event("a", 80, false).values;
+        rows.extend(event("b", 25, false).values);
+        rows[0].observed_at = Some(start);
+        rows[0].last_known = rows[0].value.take();
+        rows[1].observed_at = Some(start + gap);
+        assert_eq!(expire_rows(&mut rows, end), (false, Some(Duration::ZERO)));
+        assert_eq!(rows[0].value_text(), "~80%");
+        let tick = Duration::from_millis(1);
+        assert_eq!(expire_rows(&mut rows, end + tick), (true, Some(gap - tick)));
+        assert_eq!(rows[0].detail, Detail::Expired);
+        assert_eq!(rows[0].value_text(), "--");
+        assert_eq!(rows[1].value_text(), "25%");
+        let resumed = end + Reading::TTL;
+        assert_eq!(expire_rows(&mut rows, resumed), (true, None));
+        assert_eq!(rows[1].value_text(), "--");
+        assert_eq!(expire_rows(&mut rows, resumed), (false, None));
     }
     #[test]
     fn overflow_keeps_completion_and_orders_the_next_batch() {

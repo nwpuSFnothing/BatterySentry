@@ -249,6 +249,7 @@ fn reading(i: &Interface, slot: &str, label: &str, sample: Sample) -> Reading {
         name: label.to_owned(),
         identity: format!("{:04X}:{:04X}", i.vid, i.pid),
         value: if sample.stale { None } else { value },
+        observed_at: None,
         last_known: if sample.stale { value } else { None },
         detail: if sample.stale {
             Detail::ReceiverStale
