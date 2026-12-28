@@ -78,7 +78,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
         }
         let mut state = app.borrow_mut();
         state.host = host;
-        match Worker::new(host) {
+        match Worker::new(host, state.cfg.interval) {
             Ok(worker) => state.worker = Some(worker),
             Err(e) => {
                 DestroyWindow(host);
@@ -87,11 +87,6 @@ pub fn run(args: &[String]) -> io::Result<()> {
         }
         state.widget.tracker = Some(taskbar::Tracker::new(host)?);
         state.request_layout();
-        if SetTimer(host, 1, state.cfg.interval * 1000, None) == 0 {
-            state.destroy_widget();
-            DestroyWindow(host);
-            return Err(error("Start refresh timer"));
-        }
         state.tray = Some(tray::TrayIcon::new(host));
         state.sync_tray();
         state.refresh();

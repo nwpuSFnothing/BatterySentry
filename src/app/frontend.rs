@@ -354,9 +354,8 @@ impl App {
                         next.interval = seconds;
                         match next.save_if_changed(&mut self.cfg) {
                             Ok(()) => {
-                                // SAFETY: replace the host's existing refresh timer on its owning thread.
-                                if unsafe { SetTimer(self.host, 1, seconds * 1000, None) } == 0 {
-                                    report_error(error("Restart refresh timer").to_string());
+                                if let Some(worker) = &self.worker {
+                                    worker.schedule.set_interval(seconds);
                                 }
                             }
                             Err(e) => report_error(format!("Could not save refresh interval: {e}")),
