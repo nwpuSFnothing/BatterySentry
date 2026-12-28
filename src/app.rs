@@ -51,6 +51,8 @@ struct App {
     context: *const RefCell<App>,
     host: HWND,
     frontend: Option<frontend::Session>,
+    frontend_prompt: Option<std::sync::mpsc::Receiver<bool>>,
+    exiting: bool,
     worker: Option<Worker>,
     packs: Packs,
     readings: Vec<Reading>,
@@ -69,6 +71,8 @@ impl App {
             context: ptr::null(),
             host: ptr::null_mut(),
             frontend: None,
+            frontend_prompt: None,
+            exiting: false,
             worker: None,
             packs: Packs::default(),
             readings: Vec::new(),
@@ -301,6 +305,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         let Ok(mut app) = (*state).try_borrow_mut() else {
             return DefWindowProcW(hwnd, msg, wp, lp);
         };
+        if app.exiting
+            && !(hwnd == app.host
+                && (matches!(msg, WM_EXIT | frontend::MESSAGE)
+                    || (msg == WM_TIMER && wp == frontend::TIMER)))
+        {
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
         match msg {
             WM_MOUSEACTIVATE if hwnd == app.widget.window => return MA_NOACTIVATE as isize,
             WM_ERASEBKGND => return 1,
@@ -367,9 +378,18 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
             }
             WM_EXIT if hwnd == app.host => {
-                app.tray.take();
-                app.destroy_widget();
-                DestroyWindow(hwnd);
+                if !app.exiting {
+                    app.exiting = true;
+                    if let Some(worker) = &app.worker {
+                        worker.request_shutdown();
+                    }
+                    app.tray.take();
+                    app.destroy_widget();
+                    app.close_panel_for_exit();
+                }
+                if app.frontend.is_none() {
+                    DestroyWindow(hwnd);
+                }
             }
             _ if msg == app.taskbar && hwnd == app.host => {
                 if let Some(icon) = &mut app.tray {

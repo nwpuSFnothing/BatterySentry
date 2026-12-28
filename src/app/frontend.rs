@@ -1,7 +1,10 @@
 //! The native host owns the scanner; all main-window interactions use this child session.
+mod state;
+
 use super::*;
 use crate::model::{BatteryLevel, BatteryValue, Detail};
 use battery_ipc::{Client, Device, Frame, Host, Snapshot, VERSION, Value};
+use state::{CLOSE_GRACE, Intent, KILL_GRACE, Phase, State};
 use std::{
     os::windows::process::CommandExt,
     process::{Child, Command, Stdio},
@@ -40,27 +43,24 @@ fn device(row: &Reading) -> Device {
     }
 }
 
-#[derive(PartialEq, Eq)]
-enum Phase {
-    Starting,
-    Running,
-    Showing,
-    Toggling,
-    Closing,
+#[derive(Default)]
+enum Reaping {
+    #[default]
+    Graceful,
+    Terminated,
+    Unconfirmed,
 }
 
 pub(super) struct Session {
     child: Child,
-    tx: SyncSender<Host>,
+    tx: Option<SyncSender<Host>>,
     rx: Receiver<Client>,
-    phase: Phase,
-    reopen: bool,
+    state: State,
+    reaping: Reaping,
     settings_pending: bool,
-    startup_failed: bool,
     size_save_failed: bool,
     updating: bool,
     dirty: bool,
-    deadline: Option<Instant>,
 }
 
 impl Session {
@@ -93,9 +93,11 @@ impl Session {
                     }
                     for msg in commands {
                         if msg.send(&mut input).is_err() {
-                            break;
+                            return;
                         }
                     }
+                    // Disconnecting the sender requests Close even if the queue was full.
+                    let _ = Host::Close.send(&mut input);
                 })?;
             thread::Builder::new()
                 .name("panel-receive".into())
@@ -116,59 +118,115 @@ impl Session {
                 })?;
             Ok(())
         };
-        if let Err(err) = start() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(err);
-        }
-        Ok(Self {
+        let mut session = Self {
             child,
-            tx,
+            tx: Some(tx),
             rx,
-            phase: Phase::Starting,
-            reopen: false,
+            state: State::new(Instant::now()),
+            reaping: Reaping::default(),
             settings_pending: false,
-            startup_failed: false,
             size_save_failed: false,
             updating: false,
             dirty: false,
-            deadline: Some(Instant::now() + Duration::from_secs(10)),
-        })
+        };
+        if let Err(err) = start() {
+            // Keep the child handle until the reaper confirms exit.
+            session.close();
+            session.state.startup_failed = false;
+            report_error(format!(
+                "Could not start the panel communication threads: {err}"
+            ));
+        }
+        Ok(session)
     }
 
-    fn ready(&mut self) {
-        self.phase = Phase::Running;
-        self.deadline = None;
-        self.reopen = false;
-        if std::mem::take(&mut self.settings_pending)
-            && self.tx.try_send(Host::OpenSettings).is_err()
-        {
+    fn send(&mut self, msg: Host) {
+        if self.tx.as_ref().is_some_and(|tx| tx.try_send(msg).is_err()) {
             self.close();
         }
     }
 
-    fn close(&mut self) {
-        if self.phase == Phase::Closing {
-            return;
+    fn ready(&mut self) {
+        self.state.acknowledged();
+        if std::mem::take(&mut self.settings_pending) {
+            self.send(Host::OpenSettings);
         }
-        self.startup_failed = self.phase == Phase::Starting;
-        self.reopen |= self.phase == Phase::Showing;
-        self.phase = Phase::Closing;
-        self.deadline = Some(Instant::now() + Duration::from_secs(2));
-        let _ = self.tx.try_send(Host::Close);
     }
 
-    pub(super) fn shutdown(mut self) {
-        self.close();
-        let until = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < until {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(15));
+    fn close(&mut self) {
+        if self.state.close(Instant::now()) {
+            self.tx.take();
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+    }
+
+    fn reaped(&mut self, now: Instant) -> bool {
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            self.close();
+            return true;
+        }
+        if self.state.phase != Phase::Closing || !self.state.is_due(now) {
+            return false;
+        }
+        match self.reaping {
+            Reaping::Graceful => {
+                // Child::kill uses the handle returned by spawn, never a PID lookup.
+                if let Err(err) = self.child.kill() {
+                    if matches!(self.child.try_wait(), Ok(Some(_))) {
+                        return true;
+                    }
+                    self.recovery_error(format!("Could not end the previous window: {err}"));
+                } else {
+                    self.reaping = Reaping::Terminated;
+                    self.state.deadline = Some(now + KILL_GRACE);
+                }
+            }
+            Reaping::Terminated => {
+                self.recovery_error("Could not confirm that the previous window exited.".into())
+            }
+            Reaping::Unconfirmed => {}
+        }
+        false
+    }
+
+    fn recovery_error(&mut self, message: String) {
+        self.reaping = Reaping::Unconfirmed;
+        self.state.deadline = None;
+        report_error(format!(
+            "{message}\nNo replacement window will start until the previous process has exited."
+        ));
+    }
+
+    pub(super) fn shutdown(mut self) -> io::Result<()> {
+        self.close();
+        let wait = |child: &mut Child, grace| -> io::Result<bool> {
+            let until = Instant::now() + grace;
+            loop {
+                if child.try_wait()?.is_some() {
+                    return Ok(true);
+                }
+                if Instant::now() >= until {
+                    return Ok(false);
+                }
+                thread::sleep(Duration::from_millis(15));
+            }
+        };
+        if wait(&mut self.child, CLOSE_GRACE)? {
+            return Ok(());
+        }
+        if let Err(err) = self.child.kill() {
+            return if self.child.try_wait()?.is_some() {
+                Ok(())
+            } else {
+                Err(err)
+            };
+        }
+        if wait(&mut self.child, KILL_GRACE)? {
+            return Ok(());
+        }
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Could not confirm that BatterySentry-ui.exe exited",
+        ))
     }
 }
 
@@ -191,27 +249,36 @@ impl App {
         let Some(s) = self.frontend.as_mut() else {
             return;
         };
-        if s.phase == Phase::Closing {
+        if s.state.phase == Phase::Closing {
             return;
         }
-        if s.phase == Phase::Starting || s.updating {
+        if matches!(s.state.phase, Phase::Starting | Phase::Unresponsive) || s.updating {
             s.dirty = true;
             return;
         }
         s.updating = true;
         s.dirty = false;
-        let tx = s.tx.clone();
-        if tx.try_send(Host::Update(self.snapshot())).is_err() {
-            self.frontend.as_mut().expect("current session").close();
-            self.arm_panel_timer();
+        let snapshot = self.snapshot();
+        if let Some(s) = &mut self.frontend {
+            s.send(Host::Update(snapshot));
+            if s.state.phase == Phase::Closing {
+                self.arm_panel_timer();
+            }
         }
     }
 
     pub(super) fn open_panel(&mut self) {
-        self.open_frontend(false);
+        self.open_frontend(Intent::Show);
+    }
+
+    pub(super) fn toggle_panel(&mut self) {
+        self.open_frontend(Intent::Toggle);
     }
 
     pub(super) fn open_settings(&mut self) {
+        if self.exiting {
+            return;
+        }
         self.open_panel();
         if let Some(session) = self.frontend.as_mut() {
             session.settings_pending = true;
@@ -231,10 +298,8 @@ impl App {
             startup: startup::enabled().ok(),
             tray: self.cfg.show_tray_icon,
         };
-        if let Some(session) = self.frontend.as_mut()
-            && session.tx.try_send(settings).is_err()
-        {
-            session.close();
+        if let Some(session) = self.frontend.as_mut() {
+            session.send(settings);
         }
     }
 
@@ -252,26 +317,24 @@ impl App {
         result
     }
 
-    pub(super) fn open_frontend(&mut self, toggle: bool) {
+    fn open_frontend(&mut self, intent: Intent) {
+        if self.exiting {
+            return;
+        }
         self.check_expiry();
         if let Some(s) = self.frontend.as_mut() {
-            match s.phase {
-                Phase::Closing | Phase::Toggling => s.reopen = true,
-                Phase::Starting | Phase::Showing => {}
-                Phase::Running => {
-                    s.phase = if toggle {
-                        Phase::Toggling
-                    } else {
-                        Phase::Showing
-                    };
-                    s.deadline = Some(Instant::now() + Duration::from_secs(3));
-                    if s.tx
-                        .try_send(if toggle { Host::Toggle } else { Host::Show })
-                        .is_err()
-                    {
-                        s.close();
-                    }
-                }
+            // Handle clicks delivered before the reader thread posts its EOF wakeup.
+            if matches!(s.child.try_wait(), Ok(Some(_))) {
+                s.close();
+            }
+            if let Some(intent) = s.state.request(intent, Instant::now()) {
+                s.send(match intent {
+                    Intent::Show => Host::Show,
+                    Intent::Toggle => Host::Toggle,
+                });
+            }
+            if s.state.phase == Phase::Unresponsive {
+                self.prompt_panel_restart();
             }
         } else {
             match Session::spawn(self.host, self.snapshot()) {
@@ -287,27 +350,84 @@ impl App {
         self.arm_panel_timer();
     }
 
+    pub(super) fn close_panel_for_exit(&mut self) {
+        self.frontend_prompt = None;
+        if let Some(s) = &mut self.frontend {
+            s.state.reopen = false;
+            s.close();
+        }
+        self.arm_panel_timer();
+    }
+
     fn arm_panel_timer(&self) {
         // SAFETY: only the host thread controls this private HWND timer.
         unsafe {
             KillTimer(self.host, TIMER);
-            if let Some(s) = &self.frontend
-                && let Some(end) = s.deadline
-            {
-                let ms = end
-                    .saturating_duration_since(Instant::now())
-                    .as_millis()
-                    .max(1) as u32;
-                SetTimer(
-                    self.host,
-                    TIMER,
-                    if s.phase == Phase::Closing {
-                        ms.min(50)
-                    } else {
-                        ms
-                    },
-                    None,
+            if let Some(s) = &self.frontend {
+                let ms = s.state.deadline.map(|end| {
+                    end.saturating_duration_since(Instant::now())
+                        .as_millis()
+                        .max(1) as u32
+                });
+                let delay = match s.state.phase {
+                    Phase::Closing => Some(ms.map_or(500, |ms| ms.min(50))),
+                    _ => ms,
+                };
+                if let Some(delay) = delay {
+                    SetTimer(self.host, TIMER, delay, None);
+                }
+            }
+        }
+    }
+
+    fn prompt_panel_restart(&mut self) {
+        // A window message only wakes the host; it cannot authorize a restart.
+        if self.frontend_prompt.is_some() {
+            return;
+        }
+        let Some(s) = self.frontend.as_mut() else {
+            return;
+        };
+        if s.state.phase != Phase::Unresponsive {
+            return;
+        }
+        let (answer, rx) = mpsc::channel();
+        let hwnd = self.host as usize;
+        match thread::Builder::new().name("panel-recovery".into()).spawn(move || {
+            // SAFETY: the strings outlive the modal call; the host HWND is used
+            // only for a pointer-free wakeup, never as an owner of the dialog.
+            unsafe {
+                let choice = MessageBoxW(
+                    ptr::null_mut(),
+                    wide("The BatterySentry window is not responding. End it and reopen it?\n\nChoose No to keep waiting. Taskbar monitoring will continue either way.").as_ptr(),
+                    wide("BatterySentry — Window not responding").as_ptr(),
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SETFOREGROUND,
                 );
+                let _ = answer.send(choice == IDYES);
+                PostMessageW(hwnd as HWND, MESSAGE, 0, 0);
+            }
+        }) {
+            Ok(_) => {
+                s.state.prompt_active = true;
+                self.frontend_prompt = Some(rx);
+            }
+            Err(e) => report_error(format!("Could not show the panel recovery prompt: {e}")),
+        }
+    }
+
+    fn apply_panel_answer(&mut self) {
+        let restart = match self.frontend_prompt.as_ref().map(Receiver::try_recv) {
+            None | Some(Err(mpsc::TryRecvError::Empty)) => return,
+            Some(Err(mpsc::TryRecvError::Disconnected)) => false,
+            Some(Ok(restart)) => restart,
+        };
+        self.frontend_prompt = None;
+        if let Some(s) = &mut self.frontend {
+            if !restart && s.state.prompt_active {
+                s.settings_pending = false;
+            }
+            if s.state.resolve_prompt(restart) {
+                s.close();
             }
         }
     }
@@ -323,7 +443,7 @@ impl App {
                 }
             };
             match cmd {
-                Client::Ready(VERSION) if s.phase == Phase::Starting => {
+                Client::Ready(VERSION) if s.state.phase == Phase::Starting => {
                     s.ready();
                     if s.dirty {
                         self.publish_panel();
@@ -331,12 +451,16 @@ impl App {
                 }
                 Client::Closing => {
                     s.close();
-                    s.startup_failed = false;
                 }
-                _ if s.phase == Phase::Closing => break,
-                _ if s.phase == Phase::Starting => s.close(),
-                Client::Shown if matches!(s.phase, Phase::Showing | Phase::Toggling) => {
-                    s.ready();
+                _ if s.state.phase == Phase::Closing => break,
+                _ if s.state.phase == Phase::Starting => s.close(),
+                Client::Shown => {
+                    if matches!(s.state.phase, Phase::Awaiting(_) | Phase::Unresponsive) {
+                        s.ready();
+                        if s.dirty {
+                            self.publish_panel();
+                        }
+                    }
                 }
                 Client::Applied if s.updating => {
                     s.updating = false;
@@ -377,28 +501,37 @@ impl App {
                 _ => s.close(),
             }
         }
+        let now = Instant::now();
+        let mut timed_out = false;
         if let Some(s) = &mut self.frontend {
-            if s.deadline.is_some_and(|end| Instant::now() >= end) {
-                if s.phase == Phase::Closing {
-                    let _ = s.child.kill();
-                    s.deadline = Some(Instant::now() + Duration::from_secs(2));
-                } else {
-                    s.close();
-                }
+            if s.state.phase == Phase::Starting && s.state.is_due(now) {
+                s.close();
             }
-            if s.phase == Phase::Closing && matches!(s.child.try_wait(), Ok(Some(_))) {
-                let reopen = s.reopen;
-                let failed = s.startup_failed;
+            if s.reaped(now) {
+                let reopen = s.state.reopen;
+                let failed = s.state.startup_failed;
                 let settings = s.settings_pending;
                 self.frontend = None;
-                if failed {
+                if self.exiting {
+                    self.request_exit();
+                } else if failed {
                     report_error("The CPU panel failed to initialize. Check that both executables are from the same build. Taskbar monitoring is still active.".into());
-                } else if reopen && settings {
-                    self.open_settings();
-                } else if reopen {
-                    self.open_panel();
                 }
+                if !self.exiting && reopen {
+                    if settings {
+                        self.open_settings();
+                    } else {
+                        self.open_panel();
+                    }
+                }
+            } else {
+                timed_out = s.state.response_timed_out(now);
             }
+        }
+        // Drain UI replies and observe process exit before accepting user consent.
+        self.apply_panel_answer();
+        if timed_out {
+            self.prompt_panel_restart();
         }
         self.arm_panel_timer();
     }
@@ -407,6 +540,70 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reaper_does_not_release_live_child_and_waits_after_termination() -> io::Result<()> {
+        const CHILD: &str = "BATTERYSENTRY_REAPER_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            // No window and no real HID access. Stay alive until the parent's
+            // pipe closes, including if it panics before terminating us.
+            io::copy(&mut io::stdin().lock(), &mut io::sink())?;
+            return Ok(());
+        }
+        let child = Command::new(std::env::current_exe()?)
+            .args(["--exact", "app::frontend::tests::reaper_does_not_release_live_child_and_waits_after_termination"])
+            .env(CHILD, "1")
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let (tx, close_request) = mpsc::sync_channel(1);
+        let (_events, rx) = mpsc::sync_channel(1);
+        let now = Instant::now();
+        let mut session = Session {
+            child,
+            tx: Some(tx),
+            rx,
+            state: State::new(now),
+            reaping: Reaping::default(),
+            settings_pending: false,
+            size_save_failed: false,
+            updating: false,
+            dirty: false,
+        };
+        session.state.acknowledged();
+        session.state.reopen = true;
+        session.close();
+        assert!(matches!(
+            close_request.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+        assert!(
+            !session.reaped(now),
+            "an open intent must not release a live child"
+        );
+        let deadline = session.state.deadline.expect("close schedules a deadline");
+        assert!(
+            !session.reaped(deadline),
+            "requesting termination is not an exit confirmation"
+        );
+        assert!(matches!(session.reaping, Reaping::Terminated));
+        let until = Instant::now() + KILL_GRACE;
+        while !session.reaped(deadline) {
+            assert!(
+                Instant::now() < until,
+                "terminated child never signaled exit"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            session.state.reopen,
+            "one open intent survives confirmed exit"
+        );
+        assert!(session.child.try_wait()?.is_some());
+        Ok(())
+    }
 
     #[test]
     fn snapshots_preserve_cache_and_expiration_without_exporting_identity() {

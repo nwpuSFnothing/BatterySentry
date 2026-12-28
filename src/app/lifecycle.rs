@@ -109,9 +109,10 @@ pub fn run(args: &[String]) -> io::Result<()> {
         if let Some(worker) = &state.worker {
             worker.request_shutdown();
         }
-        if let Some(session) = state.frontend.take() {
-            session.shutdown();
-        }
+        let panel_shutdown = state
+            .frontend
+            .take()
+            .map_or(Ok(()), frontend::Session::shutdown);
         state.tray.take();
         state.destroy_widget();
         if IsWindow(host) != 0 {
@@ -125,6 +126,6 @@ pub fn run(args: &[String]) -> io::Result<()> {
         drop(state);
         drop(app);
         drop(mutex);
-        result
+        result.and(panel_shutdown)
     }
 }

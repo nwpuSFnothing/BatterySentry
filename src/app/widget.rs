@@ -89,7 +89,7 @@ impl App {
                     }
                 }
                 Action::Refresh => self.refresh(),
-                Action::Toggle => self.open_frontend(true),
+                Action::Toggle => self.toggle_panel(),
             }
         }
     }
