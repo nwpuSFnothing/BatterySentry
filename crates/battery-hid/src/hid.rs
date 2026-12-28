@@ -1,5 +1,6 @@
 //! Overlapped HID transport. Each request owns its buffers until completed cancellation.
 mod enumeration;
+pub(crate) mod passive;
 mod shutdown;
 mod transport;
 use crate::win::{Handle, error, wide};

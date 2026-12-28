@@ -1,7 +1,7 @@
 //! One demand-created reader for recognized unsolicited battery reports.
 use super::{Sample, path_number, reading};
 use crate::{
-    hid::{Interface, Transport},
+    hid::{Interface, passive::Control},
     model::Reading,
 };
 use std::{
@@ -9,8 +9,12 @@ use std::{
     io,
     sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Instant,
 };
+
+mod listener;
+#[cfg(test)]
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug)]
 enum Format {
@@ -284,6 +288,7 @@ impl Inbox {
 #[derive(Default)]
 pub struct Reports {
     sender: Option<mpsc::Sender<Option<Vec<Collection>>>>,
+    control: Option<Control>,
     join: Option<JoinHandle<()>>,
     incoming: Option<Arc<Mutex<Inbox>>>,
     next_generation: u64,
@@ -333,6 +338,9 @@ impl Reports {
         self.paths.clear();
         if let Some(sender) = &self.sender {
             let _ = sender.send(Some(Vec::new()));
+            if let Some(control) = &self.control {
+                let _ = control.signal();
+            }
         }
     }
 
@@ -361,84 +369,14 @@ impl Reports {
         if self.sender.is_none() && !infos.is_empty() {
             let (tx, rx) = mpsc::channel::<Option<Vec<Collection>>>();
             let deliver = self.listener_channel();
+            let control = Control::new()?;
+            self.control = Some(control.clone());
             self.join = Some(
                 thread::Builder::new()
                     .name("battery-reports".into())
                     .spawn(move || {
-                        let mut active: Vec<(Collection, Transport, Format, LastSample, String)> =
-                            Vec::new();
-                        loop {
-                            let update = if active.is_empty() {
-                                match rx.recv() {
-                                    Ok(value) => Some(value),
-                                    Err(_) => break,
-                                }
-                            } else {
-                                rx.try_recv().ok()
-                            };
-                            if let Some(update) = update {
-                                let Some(infos) = update else {
-                                    break;
-                                };
-                                active.retain(|((_, generation), ..)| {
-                                    infos.iter().any(|(_, next)| next == generation)
-                                });
-                                for (info, generation) in infos {
-                                    if active.iter().any(|((_, g), ..)| *g == generation) {
-                                        continue;
-                                    }
-                                    if let (Some(kind), Ok(t)) =
-                                        (format(&info), Transport::open_collection(&info))
-                                    {
-                                        active.push((
-                                            (info, generation),
-                                            t,
-                                            kind,
-                                            LastSample::default(),
-                                            title(kind, &[]).into(),
-                                        ));
-                                    }
-                                }
-                            }
-                            active.retain_mut(|((i, generation), t, k, previous, name)| {
-                                let bytes = match t.read(Duration::from_millis(50)) {
-                                    Ok(Some(b)) => b,
-                                    Ok(None) => return true,
-                                    Err(_) => {
-                                        deliver(ListenerEvent::Lost {
-                                            path: i.path.clone(),
-                                            generation: *generation,
-                                        });
-                                        return false;
-                                    }
-                                };
-                                let at = Instant::now();
-                                let Some(sample) = previous.update(*k, &bytes, at) else {
-                                    return true;
-                                };
-                                let next_name = if matches!(k, Format::Beken) {
-                                    title(*k, &bytes)
-                                } else {
-                                    name.as_str()
-                                };
-                                if next_name != name {
-                                    *name = next_name.to_owned();
-                                }
-                                let slot = if matches!(k, Format::Steam) {
-                                    format!("slot:{}", path_number(&i.path, "&mi_").unwrap_or(0))
-                                } else {
-                                    "device".into()
-                                };
-                                let mut value = reading(i, &slot, name, sample);
-                                value.observed_at = previous.observed_at;
-                                deliver(ListenerEvent::Packet(Report {
-                                    path: i.path.clone(),
-                                    generation: *generation,
-                                    at,
-                                    row: value,
-                                }));
-                                true
-                            });
+                        if let Err(e) = listener::run(control, rx, deliver) {
+                            eprintln!("HID listener: {e}");
                         }
                     })?,
             );
@@ -448,6 +386,9 @@ impl Reports {
             sender
                 .send(Some(infos))
                 .map_err(|_| io::Error::other("Battery report reader stopped"))?;
+            if let Some(control) = &self.control {
+                control.signal()?;
+            }
         }
         self.paths = paths;
         Ok(())
@@ -547,6 +488,9 @@ impl Drop for Reports {
     fn drop(&mut self) {
         if let Some(sender) = self.sender.take() {
             let _ = sender.send(None);
+            if let Some(control) = &self.control {
+                let _ = control.signal();
+            }
         }
         if let Some(join) = self.join.take() {
             let _ = join.join();

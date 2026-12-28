@@ -95,6 +95,8 @@ async fn coordinate(mut rx: commands::Receiver<Work>, host: Publisher) -> io::Re
                 for row in scanner.pending() {
                     host.delta(generation, row);
                 }
+                // Frequent reports must not starve the independent deadline task.
+                tokio::task::yield_now().await;
                 continue;
             }
         };

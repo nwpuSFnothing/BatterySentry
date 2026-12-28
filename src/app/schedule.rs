@@ -46,8 +46,12 @@ impl Schedule {
                     time::sleep(Duration::from_millis(100)).await;
                     continue;
                 }
-                // One outstanding wake until the host acknowledges it or reschedules.
-                if rx.changed().await.is_err() {
+                // A nested Win32 message pump can consume a wake while App is
+                // borrowed. Retry only an overdue, unacknowledged notification.
+                if matches!(
+                    time::timeout(Duration::from_secs(2), rx.changed()).await,
+                    Ok(Err(_))
+                ) {
                     return;
                 }
             }
