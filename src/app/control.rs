@@ -1,4 +1,7 @@
+mod quit;
+
 use super::*;
+pub(crate) use quit::request_quit;
 
 /// Ask only the instance running this executable to load its own adjacent directory.
 pub fn request_pack_reload() -> io::Result<()> {

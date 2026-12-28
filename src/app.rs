@@ -17,6 +17,7 @@ use crate::{
 };
 use battery_core::refresh::{self, RefreshState};
 use battery_ipc::{Packs, ReloadStatus};
+pub(crate) use control::request_quit;
 pub use control::{console, request_pack_reload, show_error};
 pub use lifecycle::run;
 use std::{
@@ -39,6 +40,8 @@ use windows_sys::Win32::{
 use worker::Worker;
 
 const WM_DUE: u32 = WM_APP + 8;
+const WM_QUIT_REQUEST: u32 = WM_APP + 9;
+const QUIT_ACCEPTED: LRESULT = 1;
 const CLASS: &str = "BatterySentry.Host";
 const WM_RESULTS: u32 = WM_APP + 2;
 const WM_OPEN: u32 = WM_APP + 3;
@@ -307,7 +310,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         };
         if app.exiting
             && !(hwnd == app.host
-                && (matches!(msg, WM_EXIT | frontend::MESSAGE)
+                && (matches!(msg, WM_EXIT | WM_QUIT_REQUEST | frontend::MESSAGE)
                     || (msg == WM_TIMER && wp == frontend::TIMER)))
         {
             return DefWindowProcW(hwnd, msg, wp, lp);
@@ -376,6 +379,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 ) {
                     app.open_panel();
                 }
+            }
+            WM_QUIT_REQUEST if hwnd == app.host => {
+                // Acknowledge before processing shutdown; the requester waits on
+                // the process handle, not on this reply or the window's lifetime.
+                return if app.exiting || PostMessageW(hwnd, WM_EXIT, 0, 0) != 0 {
+                    QUIT_ACCEPTED
+                } else {
+                    0
+                };
             }
             WM_EXIT if hwnd == app.host => {
                 if !app.exiting {

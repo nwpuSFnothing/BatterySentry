@@ -7,10 +7,9 @@ pub fn run(args: &[String]) -> io::Result<()> {
         let instance_name = desktop_instance_name()?;
         let mutex = Handle::new(CreateMutexW(ptr::null(), 0, wide(&instance_name).as_ptr()))?;
         let existing = GetLastError() == ERROR_ALREADY_EXISTS;
-        let quit = args.iter().any(|a| a == "--quit");
-        if existing || quit {
+        if existing {
             let mut host = FindWindowW(wide(CLASS).as_ptr(), wide(&instance_name).as_ptr());
-            if existing && host.is_null() {
+            if host.is_null() {
                 for _ in 0..40 {
                     thread::sleep(Duration::from_millis(50));
                     host = FindWindowW(wide(CLASS).as_ptr(), wide(&instance_name).as_ptr());
@@ -19,19 +18,18 @@ pub fn run(args: &[String]) -> io::Result<()> {
                     }
                 }
             }
-            if !host.is_null() && (quit || !args.iter().any(|a| a == "--background")) {
-                if !quit {
-                    let mut process_id = 0;
-                    GetWindowThreadProcessId(host, &mut process_id);
-                    AllowSetForegroundWindow(process_id);
+            if !args.iter().any(|a| a == "--background") {
+                if host.is_null() {
+                    return Err(io::Error::other(
+                        "The running BatterySentry window is not available on this desktop",
+                    ));
                 }
-                if PostMessageW(host, if quit { WM_EXIT } else { WM_OPEN }, 0, 0) == 0 {
+                let mut process_id = 0;
+                GetWindowThreadProcessId(host, &mut process_id);
+                AllowSetForegroundWindow(process_id);
+                if PostMessageW(host, WM_OPEN, 0, 0) == 0 {
                     return Err(error("Notify running BatterySentry instance"));
                 }
-            } else if existing && !quit && !args.iter().any(|a| a == "--background") {
-                return Err(io::Error::other(
-                    "The running BatterySentry window is not available on this desktop",
-                ));
             }
             return Ok(());
         }

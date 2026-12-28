@@ -16,7 +16,7 @@ pub(crate) fn handle(args: &[String]) -> bool {
     if args.iter().any(|a| a == "--help") {
         app::console();
         println!(
-            "BatterySentry\n  --background   Start on taskbar\n  --once         Read batteries and exit\n  --list         List HID interfaces\n  --check-devices [DIR]  Validate packs without opening HID devices\n  --reload-devices  Validate and request a live reload\n  --quit         Stop running instance\n  --licenses     Show receiver protocol licenses\n  --help         Show help"
+            "BatterySentry\n  --background   Start on taskbar\n  --once         Read batteries and exit\n  --list         List HID interfaces\n  --check-devices [DIR]  Validate packs without opening HID devices\n  --reload-devices  Validate and request a live reload\n  --quit         Stop running instance and wait for confirmed exit\n  --licenses     Show receiver protocol licenses\n  --help         Show help"
         );
         return true;
     }
@@ -48,6 +48,11 @@ pub(crate) fn handle(args: &[String]) -> bool {
             "Reload queued. Check the device panel settings for the result. {}",
             catalog.summary()
         );
+        return true;
+    }
+    if args.iter().any(|a| a == "--quit") {
+        app::console();
+        app::request_quit().unwrap_or_else(|e| fail(e));
         return true;
     }
     if args.iter().any(|a| a == "--list") {
