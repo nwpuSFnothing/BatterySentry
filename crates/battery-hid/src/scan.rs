@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod planner;
+mod standard;
 mod store;
 /// The worker owns descriptor/identity caches; query threads only publish messages.
 #[derive(Debug, Default)]
@@ -22,7 +23,7 @@ pub struct Scanner {
     store: store::DeviceStore,
     xbox_receiver: bool,
     xbox_checked: Option<Instant>,
-    standard_interfaces: Option<Vec<Interface>>,
+    standard_interfaces: Option<standard::Groups>,
 }
 impl Scanner {
     pub fn new() -> Self {
@@ -76,18 +77,19 @@ impl Scanner {
         now: Instant,
         values: &mut HashMap<DeviceId, Reading>,
         publish: &mut impl FnMut(Reading),
+        read_standard: impl Fn(&Interface) -> Reading + Send + Sync,
     ) -> io::Result<()> {
         enum Message {
             Value(Reading, Instant),
             Identity(String, Option<CachedIdentity>),
-            Descriptors(Vec<Interface>),
+            Descriptors(standard::Groups),
         }
         let catalog = &self.catalog;
         let identities = &self.identities;
         let mut next_identities = Vec::new();
         let shutdown = self.shutdown.as_ref();
-        let standard_interfaces = self.standard_interfaces.clone();
-        let mut next_standard = None;
+        // Move the cached descriptors into this scan instead of cloning every path.
+        let mut next_standard = self.standard_interfaces.take();
         thread::scope(|scope| -> io::Result<()> {
             let (tx, rx) = std::sync::mpsc::channel();
             let plan = planner::plan(interfaces, catalog);
@@ -123,26 +125,32 @@ impl Scanner {
                         });
                     })?;
             }
-            let generic = tx.clone();
-            thread::Builder::new()
-                .name("standard-hid-battery".into())
-                .spawn_scoped(scope, move || {
-                    let interfaces = match standard_interfaces
-                        .map_or_else(|| discover_standard(catalog, shutdown), Ok)
-                    {
-                        Ok(interfaces) => interfaces,
-                        Err(error) => {
-                            // Do not cache a failed discovery as an empty descriptor list.
-                            eprintln!("Standard HID discovery failed: {error}");
-                            return;
-                        }
-                    };
-                    for i in &interfaces {
-                        let reading = crate::receivers::standard_reading(i);
-                        let _ = generic.send(Message::Value(reading, Instant::now()));
-                    }
-                    let _ = generic.send(Message::Descriptors(interfaces));
-                })?;
+            if !next_standard
+                .as_ref()
+                .is_some_and(standard::Groups::is_empty)
+            {
+                let standard_interfaces = next_standard.take();
+                let generic = tx.clone();
+                thread::Builder::new()
+                    .name("standard-hid-battery".into())
+                    .spawn_scoped(scope, move || {
+                        let interfaces = match standard_interfaces
+                            .map_or_else(|| discover_standard(catalog, shutdown), Ok)
+                        {
+                            Ok(interfaces) => interfaces,
+                            Err(error) => {
+                                // Do not cache a failed discovery as an empty descriptor list.
+                                eprintln!("Standard HID discovery failed: {error}");
+                                return;
+                            }
+                        };
+                        interfaces.query(shutdown, |i| {
+                            let reading = read_standard(i);
+                            let _ = generic.send(Message::Value(reading, Instant::now()));
+                        });
+                        let _ = generic.send(Message::Descriptors(interfaces));
+                    })?;
+            }
             drop(tx);
             for message in rx {
                 match message {
@@ -210,7 +218,13 @@ impl Scanner {
         self.reports.sync(&interfaces)?;
         self.store.retain_connections(&self.reports.paths);
         let mut values = HashMap::new();
-        self.execute(&interfaces, now, &mut values, &mut publish)?;
+        self.execute(
+            &interfaces,
+            now,
+            &mut values,
+            &mut publish,
+            crate::receivers::standard_reading,
+        )?;
         hid::Shutdown::check(self.shutdown.as_ref())?;
         if self
             .xbox_checked
@@ -236,12 +250,12 @@ impl Scanner {
 fn discover_standard(
     catalog: &Catalog,
     shutdown: Option<&hid::Shutdown>,
-) -> io::Result<Vec<Interface>> {
+) -> io::Result<standard::Groups> {
     let mut interfaces =
         hid::enumerate_matching(shutdown, |vid, pid| !catalog.candidate(vid, pid))?;
     interfaces
         .retain(|i| !i.battery_features.is_empty() && !i.path.to_ascii_lowercase().contains("bth"));
-    Ok(interfaces)
+    Ok(standard::Groups::new(interfaces))
 }
 
 fn sorted_readings(values: HashMap<DeviceId, Reading>) -> Vec<Reading> {
