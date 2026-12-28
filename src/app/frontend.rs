@@ -1,15 +1,13 @@
 //! The native host owns the scanner; all main-window interactions use this child session.
+mod process;
 mod state;
 
 use super::*;
 use crate::model::{BatteryLevel, BatteryValue, Detail};
 use battery_ipc::{Client, Device, Frame, Host, Snapshot, VERSION, Value};
+use process::PanelProcess;
 use state::{CLOSE_GRACE, Intent, KILL_GRACE, Phase, State};
-use std::{
-    os::windows::process::CommandExt,
-    process::{Child, Command, Stdio},
-    sync::mpsc::{self, Receiver, SyncSender},
-};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 
 pub(super) const MESSAGE: u32 = WM_APP + 7;
 pub(super) const TIMER: usize = 8;
@@ -52,7 +50,7 @@ enum Reaping {
 }
 
 pub(super) struct Session {
-    child: Child,
+    child: PanelProcess,
     tx: Option<SyncSender<Host>>,
     rx: Receiver<Client>,
     state: State,
@@ -66,15 +64,7 @@ pub(super) struct Session {
 impl Session {
     fn spawn(hwnd: HWND, state: Snapshot) -> io::Result<Self> {
         let exe = std::env::current_exe()?.with_file_name("BatterySentry-ui.exe");
-        let mut child = Command::new(exe)
-            .arg("--live")
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let mut input = child.stdin.take().expect("piped stdin");
-        let mut output = child.stdout.take().expect("piped stdout");
+        let (child, mut input, mut output) = PanelProcess::start(&exe)?;
         let (tx, commands) = mpsc::sync_channel::<Host>(8);
         let (events, rx) = mpsc::sync_channel(16);
         let address = hwnd as usize;
@@ -160,7 +150,7 @@ impl Session {
     }
 
     fn reaped(&mut self, now: Instant) -> bool {
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
+        if matches!(self.child.exited(), Ok(true)) {
             self.close();
             return true;
         }
@@ -169,9 +159,8 @@ impl Session {
         }
         match self.reaping {
             Reaping::Graceful => {
-                // Child::kill uses the handle returned by spawn, never a PID lookup.
-                if let Err(err) = self.child.kill() {
-                    if matches!(self.child.try_wait(), Ok(Some(_))) {
+                if let Err(err) = self.child.terminate() {
+                    if matches!(self.child.exited(), Ok(true)) {
                         return true;
                     }
                     self.recovery_error(format!("Could not end the previous window: {err}"));
@@ -198,10 +187,10 @@ impl Session {
 
     pub(super) fn shutdown(mut self) -> io::Result<()> {
         self.close();
-        let wait = |child: &mut Child, grace| -> io::Result<bool> {
+        let wait = |child: &PanelProcess, grace| -> io::Result<bool> {
             let until = Instant::now() + grace;
             loop {
-                if child.try_wait()?.is_some() {
+                if child.exited()? {
                     return Ok(true);
                 }
                 if Instant::now() >= until {
@@ -210,17 +199,17 @@ impl Session {
                 thread::sleep(Duration::from_millis(15));
             }
         };
-        if wait(&mut self.child, CLOSE_GRACE)? {
+        if wait(&self.child, CLOSE_GRACE)? {
             return Ok(());
         }
-        if let Err(err) = self.child.kill() {
-            return if self.child.try_wait()?.is_some() {
+        if let Err(err) = self.child.terminate() {
+            return if self.child.exited()? {
                 Ok(())
             } else {
                 Err(err)
             };
         }
-        if wait(&mut self.child, KILL_GRACE)? {
+        if wait(&self.child, KILL_GRACE)? {
             return Ok(());
         }
         Err(io::Error::new(
@@ -324,7 +313,7 @@ impl App {
         self.check_expiry();
         if let Some(s) = self.frontend.as_mut() {
             // Handle clicks delivered before the reader thread posts its EOF wakeup.
-            if matches!(s.child.try_wait(), Ok(Some(_))) {
+            if matches!(s.child.exited(), Ok(true)) {
                 s.close();
             }
             if let Some(intent) = s.state.request(intent, Instant::now()) {
@@ -543,21 +532,9 @@ mod tests {
 
     #[test]
     fn reaper_does_not_release_live_child_and_waits_after_termination() -> io::Result<()> {
-        const CHILD: &str = "BATTERYSENTRY_REAPER_TEST_CHILD";
-        if std::env::var_os(CHILD).is_some() {
-            // No window and no real HID access. Stay alive until the parent's
-            // pipe closes, including if it panics before terminating us.
-            io::copy(&mut io::stdin().lock(), &mut io::sink())?;
-            return Ok(());
-        }
-        let child = Command::new(std::env::current_exe()?)
-            .args(["--exact", "app::frontend::tests::reaper_does_not_release_live_child_and_waits_after_termination"])
-            .env(CHILD, "1")
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
+        // The helper stays alive until killed or the input pipe closes on scope exit.
+        let (child, _input, _output) =
+            PanelProcess::spawn(&std::env::current_exe()?, process::HELPER_ARGS)?;
         let (tx, close_request) = mpsc::sync_channel(1);
         let (_events, rx) = mpsc::sync_channel(1);
         let now = Instant::now();
@@ -601,7 +578,7 @@ mod tests {
             session.state.reopen,
             "one open intent survives confirmed exit"
         );
-        assert!(session.child.try_wait()?.is_some());
+        assert!(session.child.exited()?);
         Ok(())
     }
 
