@@ -31,7 +31,7 @@ BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 
 
 宿主 `BatterySentry.exe` 自带默认设备库。已有协议的型号和匹配规则可通过 EXE 旁的 `devices/<厂商>/*.toml` 更新，无需重新编译。用 `BatterySentry.exe --check-devices` 离线校验，再从主窗口右上角的设置 → 重载设备包 或用 `BatterySentry.exe --reload-devices` 请求重载。命令等待运行中的宿主实际提交后才返回成功；忙、校验失败、超时等情况返回非零。校验或读取失败保留原设备库；超时表示结果未知，不会自动重试。
 
-独立打包使用 `scripts/package-devices.ps1`。
+独立打包使用 `scripts/package-devices.ps1`；ZIP 随附[设备包使用说明](docs/device-pack-usage.md)。
 
 ## 开发方向
 

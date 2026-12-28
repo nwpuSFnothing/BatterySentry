@@ -22,7 +22,7 @@ try {
         [IO.Directory]::CreateDirectory($vendor) | Out-Null
         Copy-Item -LiteralPath $file.FullName -Destination $vendor
     }
-    foreach ($item in 'LICENSE','THIRD_PARTY_NOTICES.md','licenses','docs/DEVICE_PACKS.md') {
+    foreach ($item in 'LICENSE','THIRD_PARTY_NOTICES.md','licenses','docs/device-pack-usage.md') {
         Copy-Item -LiteralPath (Join-Path $root $item) -Destination $stage -Recurse
     }
     # Wait explicitly for the Windows GUI subsystem executable.

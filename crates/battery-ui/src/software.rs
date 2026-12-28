@@ -2,7 +2,11 @@
 use crate::panel::Panel;
 use egui::{Context, FontData, FontDefinitions, FontFamily, RawInput, Rect, ViewportId};
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
-use std::{fs, path::PathBuf, time::Instant};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 pub struct SoftwareUi {
     pub context: Context,
@@ -11,11 +15,7 @@ pub struct SoftwareUi {
     pub close: bool,
 }
 
-fn install_font(ctx: &Context) -> bool {
-    let Some(windows) = std::env::var_os("SystemRoot") else {
-        return false;
-    };
-    let dir = PathBuf::from(windows).join("Fonts");
+fn install_font(ctx: &Context, dir: &Path) -> bool {
     let Some(bytes) = ["msyh.ttc", "simhei.ttf", "simsun.ttc"]
         .into_iter()
         .find_map(|name| fs::read(dir.join(name)).ok())
@@ -37,9 +37,14 @@ fn install_font(ctx: &Context) -> bool {
 
 impl SoftwareUi {
     pub fn new() -> Self {
+        let fonts = std::env::var_os("SystemRoot").map(|root| PathBuf::from(root).join("Fonts"));
+        Self::with_system_fonts(fonts.as_deref())
+    }
+
+    fn with_system_fonts(dir: Option<&Path>) -> Self {
         let context = Context::default();
         context.set_visuals(egui::Visuals::light());
-        let page = Panel::new(install_font(&context));
+        let page = Panel::new(dir.is_some_and(|dir| install_font(&context, dir)));
         Self {
             context,
             page,
@@ -123,6 +128,40 @@ pub fn benchmark() -> crate::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_system_fonts_renders_an_english_panel() {
+        let mut ui = SoftwareUi::with_system_fonts(None);
+        ui.context.enable_accesskit();
+        let mut pixels = vec![0; 460 * 540];
+        let out = ui.draw(input(1.0), &mut pixels, 460, 540);
+        assert!(pixels.iter().any(|pixel| *pixel != pixels[0]));
+        let labels: Vec<String> = out
+            .platform_output
+            .accesskit_update
+            .expect("accessibility tree")
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| node.label().map(str::to_owned))
+            .collect();
+        assert!(labels.iter().any(|label| label.contains("Settings")));
+    }
+
+    #[test]
+    #[ignore = "requires one of the supported Windows CJK fonts"]
+    fn system_chinese_font_covers_mixed_ui_text() {
+        let mut ui = SoftwareUi::new();
+        let mut pixels = vec![0; 460 * 540];
+        ui.draw(input(1.0), &mut pixels, 460, 540);
+        let missing = ui.context.fonts_mut(|fonts| {
+            let font = egui::FontId::proportional(16.0);
+            "退出 BatterySentry（停止监控） · 充电中 36% · 正在读取设置…"
+                .chars()
+                .filter(|&ch| !fonts.has_glyph(&font, ch))
+                .collect::<String>()
+        });
+        assert!(missing.is_empty(), "missing glyphs: {missing}");
+    }
 
     #[test]
     fn software_frame_updates_survive_dpi_changes_and_idle() {
