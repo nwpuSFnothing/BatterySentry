@@ -35,7 +35,7 @@ BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 
 
 ## 开发方向
 
-原生任务栏电量区常驻，唯一主窗口由独立 egui 进程按需启动。两者均使用 CPU 软件绘制。详见[迁移计划](docs/egui-migration-plan.md)。
+原生任务栏电量区常驻，唯一主窗口由独立 egui 进程按需启动。两者均使用 CPU 软件绘制。宿主采用混合架构：Win32 负责窗口与任务栏，Tokio 单线程运行时协调后台命令和定时任务，Windows 原生重叠 I/O 负责被动监听。同步扫描与设备包重载移出运行时线程。详见[迁移计划](docs/egui-migration-plan.md)。
 
 ## 项目目录
 
