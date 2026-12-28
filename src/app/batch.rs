@@ -1,5 +1,6 @@
 use super::worker::{Event, ScanId, Source};
 use crate::model::Reading;
+use battery_ipc::Outcome;
 use std::io;
 
 const LIMIT: usize = 32;
@@ -7,7 +8,7 @@ const LIMIT: usize = 32;
 pub(super) struct Batch {
     /// A superseded scan still releases the refresh queue, without replacing data.
     pub result: Option<io::Result<Vec<Reading>>>,
-    pub complete: bool,
+    pub complete: Option<Outcome>,
 }
 
 /// Each enqueue already posts a wakeup, so the next batch has its own message.
@@ -18,18 +19,25 @@ pub(super) fn drain(
     events: impl Iterator<Item = Event>,
 ) -> Option<Batch> {
     let mut result: Option<io::Result<Vec<Reading>>> = None;
-    let mut complete = false;
+    let mut complete = None;
     let mut needs_sort = false;
     for event in events.take(LIMIT) {
         let row = match event {
             Event::Finished(scan, snapshot) if active == Some(scan.id) => {
                 active = None;
-                complete = true;
                 // Even a superseded source finishes its own scan, not anyone else's.
-                if source == Some(scan.source) {
+                complete = Some(if source == Some(scan.source) {
+                    let outcome = if snapshot.is_ok() {
+                        Outcome::Succeeded
+                    } else {
+                        Outcome::ScanFailed
+                    };
                     result = Some(snapshot);
                     needs_sort = false;
-                }
+                    outcome
+                } else {
+                    Outcome::Superseded
+                });
                 continue;
             }
             Event::Active(scan, row) if active == Some(scan.id) && source == Some(scan.source) => {
@@ -50,7 +58,7 @@ pub(super) fn drain(
         }
         result = Some(Ok(rows));
     }
-    if !complete && result.is_none() {
+    if complete.is_none() && result.is_none() {
         return None;
     }
     if needs_sort && let Some(Ok(rows)) = &mut result {
@@ -129,7 +137,8 @@ mod tests {
             let events = [stale(), Event::Finished(active, end)];
             let batch = drain(&current, source, Some(active.id), events.into_iter()).unwrap();
             assert!(batch.result.is_none());
-            assert!(batch.complete && state.finish());
+            assert_eq!(batch.complete, Some(Outcome::Superseded));
+            assert!(state.finish());
             assert!(state.request(|r| r == Request::Rescan));
         }
     }
@@ -150,7 +159,7 @@ mod tests {
             events.into_iter(),
         )
         .unwrap();
-        assert!(!batch.complete);
+        assert_eq!(batch.complete, None);
         assert_eq!(batch.result.unwrap().unwrap()[0].value_text(), "81%");
     }
 
@@ -168,7 +177,7 @@ mod tests {
             Event::Finished(old, Ok(vec![row("a", 11)])),
         ];
         let batch = drain(&[], Some(current), Some(old.id), events.into_iter()).unwrap();
-        assert!(batch.complete);
+        assert_eq!(batch.complete, Some(Outcome::Superseded));
         assert_eq!(batch.result.unwrap().unwrap()[0].value_text(), "80%");
     }
 
@@ -182,9 +191,21 @@ mod tests {
             Event::Passive(scan.source, row("a", 79)),
         ];
         let batch = drain(&[], Some(scan.source), Some(scan.id), events.into_iter()).unwrap();
-        assert!(batch.complete);
+        assert_eq!(batch.complete, Some(Outcome::Succeeded));
         assert_eq!(batch.result.unwrap().unwrap()[0].value_text(), "79%");
     }
+    #[test]
+    fn later_passive_data_does_not_hide_an_active_scan_failure() {
+        let scan = scan(1, 1, PackRevision::FIRST);
+        let events = [
+            Event::Finished(scan, Err(io::Error::other("scan failed"))),
+            Event::Passive(scan.source, row("a", 80)),
+        ];
+        let batch = drain(&[], Some(scan.source), Some(scan.id), events.into_iter()).unwrap();
+        assert_eq!(batch.complete, Some(Outcome::ScanFailed));
+        assert_eq!(batch.result.unwrap().unwrap()[0].value_text(), "80%");
+    }
+
     #[test]
     fn overflow_keeps_completion_and_orders_the_next_batch() {
         let (tx, rx) = mpsc::channel();
@@ -197,12 +218,12 @@ mod tests {
         tx.send(Event::Passive(scan.source, row("b", 79))).unwrap();
         tx.send(Event::Passive(scan.source, row("a", 50))).unwrap();
         let first = drain(&[], Some(scan.source), Some(scan.id), rx.try_iter()).unwrap();
-        assert!(first.complete);
+        assert_eq!(first.complete, Some(Outcome::Succeeded));
         let rows = first.result.unwrap().unwrap();
         assert_eq!(rows.len(), 1);
         let anchor = rows[0].device_key.clone();
         let next = drain(&rows, Some(scan.source), None, rx.try_iter()).unwrap();
-        assert!(!next.complete);
+        assert_eq!(next.complete, None);
         let rows = next.result.unwrap().unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].device_key, anchor);

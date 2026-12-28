@@ -4,7 +4,10 @@ mod state;
 
 use super::*;
 use crate::model::{BatteryLevel, BatteryValue, Detail};
-use battery_ipc::{Client, Device, Frame, Host, Snapshot, VERSION, Value};
+use battery_ipc::{
+    Client, Device, Frame, Host, Operation, OperationReply, Outcome, Rejected, RequestId, Snapshot,
+    VERSION, Value,
+};
 use process::PanelProcess;
 use state::{CLOSE_GRACE, Intent, KILL_GRACE, Phase, State};
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -49,12 +52,40 @@ enum Reaping {
     Unconfirmed,
 }
 
+#[derive(Default)]
+struct Operations {
+    latest: Option<RequestId>,
+    refresh: Option<RequestId>,
+    reload: Option<RequestId>,
+}
+
+impl Operations {
+    fn check(&mut self, id: RequestId, operation: Operation) -> Result<(), Rejected> {
+        if self.latest.is_some_and(|latest| id <= latest) {
+            return Err(Rejected::InvalidRequest);
+        }
+        self.latest = Some(id);
+        if self.slot(operation).is_some() {
+            return Err(Rejected::Busy);
+        }
+        Ok(())
+    }
+
+    fn slot(&mut self, operation: Operation) -> &mut Option<RequestId> {
+        match operation {
+            Operation::Refresh => &mut self.refresh,
+            Operation::ReloadPacks => &mut self.reload,
+        }
+    }
+}
+
 pub(super) struct Session {
     child: PanelProcess,
     tx: Option<SyncSender<Host>>,
     rx: Receiver<Client>,
     state: State,
     reaping: Reaping,
+    operations: Operations,
     settings_pending: bool,
     size_save_failed: bool,
     updating: bool,
@@ -114,6 +145,7 @@ impl Session {
             rx,
             state: State::new(Instant::now()),
             reaping: Reaping::default(),
+            operations: Operations::default(),
             settings_pending: false,
             size_save_failed: false,
             updating: false,
@@ -421,6 +453,40 @@ impl App {
         }
     }
 
+    fn run_panel_operation(&mut self, id: RequestId, operation: Operation) {
+        let Some(session) = &mut self.frontend else {
+            return;
+        };
+        let admission = session
+            .operations
+            .check(id, operation)
+            .and_then(|()| match operation {
+                Operation::Refresh => self.refresh_from_panel(),
+                Operation::ReloadPacks => self.reload_packs(),
+            });
+        if let Some(session) = &mut self.frontend {
+            let reply = match admission {
+                Ok(()) => {
+                    *session.operations.slot(operation) = Some(id);
+                    OperationReply::Accepted
+                }
+                Err(reason) => OperationReply::Rejected(reason),
+            };
+            session.send(Host::Operation { id, reply });
+        }
+    }
+
+    pub(super) fn complete_panel_operation(&mut self, operation: Operation, outcome: Outcome) {
+        if let Some(session) = &mut self.frontend
+            && let Some(id) = session.operations.slot(operation).take()
+        {
+            session.send(Host::Operation {
+                id,
+                reply: OperationReply::Completed(outcome),
+            });
+        }
+    }
+
     pub(super) fn pump_panel(&mut self) {
         while let Some(s) = self.frontend.as_mut() {
             let cmd = match s.rx.try_recv() {
@@ -457,7 +523,7 @@ impl App {
                         self.publish_panel();
                     }
                 }
-                Client::Refresh => self.refresh(),
+                Client::Run { id, operation } => self.run_panel_operation(id, operation),
                 Client::ReadDesktop | Client::SetTray(_) | Client::SetStartup(_) => {
                     self.update_desktop(cmd)
                 }
@@ -482,9 +548,6 @@ impl App {
                     s.size_save_failed =
                         !size.valid() || candidate.save_if_changed(&mut self.cfg).is_err();
                     self.publish_panel();
-                }
-                Client::ReloadPacks => {
-                    self.reload_packs();
                 }
                 Client::ExitApplication => self.request_exit(),
                 _ => s.close(),
@@ -531,6 +594,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn accepted_operations_are_session_scoped_and_request_ids_never_replay() {
+        use std::num::NonZeroU64;
+        let first = RequestId(NonZeroU64::MIN);
+        let second = RequestId(first.0.checked_add(1).expect("test second request"));
+        let mut session = Operations::default();
+        assert_eq!(session.check(first, Operation::Refresh), Ok(()));
+        *session.slot(Operation::Refresh) = Some(first);
+        assert_eq!(
+            session.check(first, Operation::ReloadPacks),
+            Err(Rejected::InvalidRequest)
+        );
+        assert_eq!(
+            session.check(second, Operation::Refresh),
+            Err(Rejected::Busy)
+        );
+        assert_eq!(session.slot(Operation::Refresh).take(), Some(first));
+        assert_eq!(session.slot(Operation::Refresh).take(), None);
+        assert_eq!(
+            session.check(second, Operation::Refresh),
+            Err(Rejected::InvalidRequest)
+        );
+        assert_eq!(
+            Operations::default().check(first, Operation::ReloadPacks),
+            Ok(())
+        );
+    }
+
+    #[test]
     fn reaper_does_not_release_live_child_and_waits_after_termination() -> io::Result<()> {
         // The helper stays alive until killed or the input pipe closes on scope exit.
         let (child, _input, _output) =
@@ -544,6 +635,7 @@ mod tests {
             rx,
             state: State::new(now),
             reaping: Reaping::default(),
+            operations: Operations::default(),
             settings_pending: false,
             size_save_failed: false,
             updating: false,

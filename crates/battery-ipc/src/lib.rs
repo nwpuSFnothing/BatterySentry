@@ -6,9 +6,13 @@ use std::{
     fmt,
     io::{self, Read, Write},
     num::NonZeroU64,
+    time::Duration,
 };
 
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
+
+/// After this interval a caller can report an unknown outcome, not a rollback.
+pub const OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Normal client area in logical points, never a maximized outer window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,12 +123,59 @@ pub struct Snapshot {
     pub size_save_failed: bool,
 }
 
+/// Monotonic, nonzero request number within one front-end pipe session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RequestId(pub NonZeroU64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Operation {
+    Refresh,
+    ReloadPacks,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Rejected {
+    Busy,
+    Unavailable,
+    InvalidRequest,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Outcome {
+    Succeeded,
+    Superseded,
+    ScanFailed,
+    InvalidPack,
+    ReadFailed,
+    Unavailable,
+    Cancelled,
+}
+
+/// An accepted request receives a separate terminal reply while its session lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OperationReply {
+    Accepted,
+    Rejected(Rejected),
+    Completed(Outcome),
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Host {
-    Start { version: u16, state: Snapshot },
+    Start {
+        version: u16,
+        state: Snapshot,
+    },
     Update(Snapshot),
     OpenSettings,
-    Desktop { startup: Option<bool>, tray: bool },
+    Desktop {
+        startup: Option<bool>,
+        tray: bool,
+    },
+    Operation {
+        id: RequestId,
+        reply: OperationReply,
+    },
     Show,
     Toggle,
     Close,
@@ -136,13 +187,12 @@ pub enum Client {
     Applied,
     Shown,
     Closing,
-    Refresh,
+    Run { id: RequestId, operation: Operation },
     SetInterval(u32),
     ReadDesktop,
     SetStartup(bool),
     SetTray(bool),
     SetWindowSize(WindowSize),
-    ReloadPacks,
     ExitApplication,
 }
 
@@ -193,11 +243,15 @@ mod tests {
     fn frames_are_delimited_and_directional() {
         let mut bytes = Vec::new();
         Host::Show.send(&mut bytes).unwrap();
-        Client::Refresh.send(&mut bytes).unwrap();
+        let request = Client::Run {
+            id: RequestId(NonZeroU64::MIN),
+            operation: Operation::Refresh,
+        };
+        request.send(&mut bytes).unwrap();
         assert!(Client::receive(bytes.as_slice()).is_err());
         let mut pipe = bytes.as_slice();
         assert_eq!(Host::receive(&mut pipe).unwrap(), Host::Show);
-        assert_eq!(Client::receive(&mut pipe).unwrap(), Client::Refresh);
+        assert_eq!(Client::receive(&mut pipe).unwrap(), request);
         assert!(pipe.is_empty());
     }
 

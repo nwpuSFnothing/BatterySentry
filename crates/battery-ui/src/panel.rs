@@ -1,6 +1,10 @@
 //! The panel can only display snapshots and emit intents. Fixtures are preview-only.
-use battery_ipc::{Client, PackSource, ReloadStatus, Snapshot, Value};
+use crate::operations::{Requests, Status};
+use battery_ipc::{
+    Client, Operation, Outcome, PackSource, Rejected, ReloadStatus, Snapshot, Value,
+};
 use egui::{Color32, Frame, Layout, RichText, Ui};
+use std::time::Instant;
 
 const INK: Color32 = Color32::from_rgb(28, 44, 64);
 const MUTED: Color32 = Color32::from_rgb(80, 99, 120);
@@ -11,6 +15,7 @@ const PAPER: Color32 = Color32::from_rgb(241, 245, 249);
 pub struct Panel {
     pub live: Option<Snapshot>,
     pub action: Option<Client>,
+    pub(super) requests: Requests,
     chinese: bool,
     sample: usize,
     settings: bool,
@@ -23,6 +28,7 @@ impl Panel {
         Self {
             live: None,
             action: None,
+            requests: Requests::default(),
             chinese,
             sample: 0,
             settings: false,
@@ -153,15 +159,87 @@ impl Panel {
             }
         }
         let label = self.text("刷新电量", "Refresh");
+        let operation = Operation::Refresh;
         if ui
             .add_enabled(
-                !state.scanning,
+                !state.scanning && !self.requests.status(operation).pending(),
                 egui::Button::new(label).min_size(egui::vec2(ui.available_width(), 36.0)),
             )
             .clicked()
         {
-            self.action = Some(Client::Refresh);
+            self.action = Some(self.requests.start(operation, Instant::now()));
         }
+        self.operation_feedback(ui, operation);
+    }
+
+    fn operation_feedback(&self, ui: &mut Ui, operation: Operation) {
+        let (text, color) = match self.requests.status(operation) {
+            Status::Idle => return,
+            Status::Pending {
+                accepted: false, ..
+            } => (self.text("正在提交请求…", "Sending request…"), MUTED),
+            Status::Pending { accepted: true, .. } => (
+                self.text("已受理，等待完成…", "Accepted. Waiting for completion…"),
+                MUTED,
+            ),
+            Status::Rejected(Rejected::Busy) => (
+                self.text(
+                    "后台正忙，本次请求未受理",
+                    "Host busy. Request not accepted.",
+                ),
+                LOW,
+            ),
+            Status::Rejected(Rejected::InvalidRequest) => {
+                (self.text("请求编号无效", "Invalid request ID."), LOW)
+            }
+            Status::Rejected(Rejected::Unavailable) | Status::Completed(Outcome::Unavailable) => (
+                self.text("后台设备线程不可用", "Device worker unavailable."),
+                LOW,
+            ),
+            Status::Completed(Outcome::Succeeded) => (
+                self.text("本次请求已完成", "Your request completed."),
+                ACCENT,
+            ),
+            Status::Completed(Outcome::Superseded) => (
+                self.text(
+                    "连接或设备包已变化，本轮刷新作废",
+                    "Refresh superseded by a connection or catalog change.",
+                ),
+                LOW,
+            ),
+            Status::Completed(Outcome::ScanFailed) => {
+                (self.text("本次刷新失败", "Your refresh failed."), LOW)
+            }
+            Status::Completed(Outcome::InvalidPack) => (
+                self.text(
+                    "本次校验失败，原版本仍生效",
+                    "Validation failed. Previous revision retained.",
+                ),
+                LOW,
+            ),
+            Status::Completed(Outcome::ReadFailed) => (
+                self.text(
+                    "本次读取失败，原版本仍生效",
+                    "Read failed. Previous revision retained.",
+                ),
+                LOW,
+            ),
+            Status::Completed(Outcome::Cancelled) => (
+                self.text(
+                    "应用正在退出，本次请求未确认完成",
+                    "Host is exiting. Completion not confirmed.",
+                ),
+                LOW,
+            ),
+            Status::Unknown => (
+                self.text(
+                    "等待超时，结果未知；请先检查当前状态",
+                    "Timed out. Outcome unknown; check the current status before retrying.",
+                ),
+                LOW,
+            ),
+        };
+        ui.colored_label(color, text);
     }
 
     fn devices(&mut self, ui: &mut Ui) {
@@ -294,15 +372,15 @@ impl Panel {
             } else {
                 self.text("重载设备包", "Reload device packs")
             };
-            if ui
+            let operation = Operation::ReloadPacks;
+            let reload_clicked = ui
                 .add_enabled(
-                    !busy && state.packs.active != PackSource::Loading,
+                    !busy
+                        && state.packs.active != PackSource::Loading
+                        && !self.requests.status(operation).pending(),
                     egui::Button::new(label),
                 )
-                .clicked()
-            {
-                self.action = Some(Client::ReloadPacks);
-            }
+                .clicked();
             let outcome = match state.packs.reload {
                 ReloadStatus::Idle | ReloadStatus::Running => None,
                 ReloadStatus::Succeeded => {
@@ -336,6 +414,10 @@ impl Panel {
                     self.text("窗口尺寸保存失败", "Window size could not be saved"),
                 );
             }
+            if reload_clicked {
+                self.action = Some(self.requests.start(operation, Instant::now()));
+            }
+            self.operation_feedback(ui, operation);
             ui.separator();
             if ui
                 .button(

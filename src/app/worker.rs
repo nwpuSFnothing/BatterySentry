@@ -1,6 +1,6 @@
 //! A single-thread Tokio coordinator owns the scanner between jobs. Native
 //! enumeration, HID queries, catalog I/O and listener joins stay off that thread.
-use super::{WM_PACKS, WM_RESULTS, refresh::Request, schedule::Schedule};
+use super::{WM_PACKS, WM_RESULTS, WM_WORKER_STOPPED, refresh::Request, schedule::Schedule};
 use crate::model::Reading;
 use battery_hid::{ScanReading, Scanner, Shutdown};
 use battery_ipc::{PackRevision, PackSource};
@@ -249,6 +249,8 @@ impl Worker {
                     }
                     timer.abort();
                 });
+                // SAFETY: pointer-free wake after the sender has finished publishing results.
+                unsafe { PostMessageW(address as HWND, WM_WORKER_STOPPED, 0, 0) };
             })?;
         Ok(Self {
             shutdown,
@@ -258,6 +260,9 @@ impl Worker {
             packs,
             join: Some(join),
         })
+    }
+    pub(super) fn available(&self) -> bool {
+        !self.commands.is_closed()
     }
     pub(super) fn reload(&self) -> bool {
         self.commands.try_send(Work::Reload).is_ok()

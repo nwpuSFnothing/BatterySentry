@@ -16,9 +16,9 @@ use crate::{
     win::{Handle, desktop_instance_name, error, wide},
 };
 use battery_core::refresh::{self, RefreshState};
-use battery_ipc::{Packs, ReloadStatus};
-pub(crate) use control::request_quit;
-pub use control::{console, request_pack_reload, show_error};
+use battery_ipc::{Operation, Outcome, Packs, Rejected, ReloadStatus};
+pub use control::{console, show_error};
+pub(crate) use control::{request_pack_reload, request_quit};
 pub use lifecycle::run;
 use std::{
     cell::RefCell,
@@ -46,7 +46,9 @@ const CLASS: &str = "BatterySentry.Host";
 const WM_RESULTS: u32 = WM_APP + 2;
 const WM_OPEN: u32 = WM_APP + 3;
 const WM_EXIT: u32 = WM_APP + 4;
-const WM_RELOAD_PACKS: u32 = WM_APP + 5;
+const WM_RELOAD_REQUEST: u32 = WM_APP + 12;
+const WM_RELOAD_RESULT: u32 = WM_APP + 13;
+const WM_WORKER_STOPPED: u32 = WM_APP + 14;
 const WM_PACKS: u32 = WM_APP + 6;
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
@@ -58,6 +60,7 @@ struct App {
     exiting: bool,
     worker: Option<Worker>,
     packs: Packs,
+    cli_reload: control::CliReload,
     readings: Vec<Reading>,
     cfg: Config,
     widget: widget::WidgetState,
@@ -81,6 +84,7 @@ impl App {
             exiting: false,
             worker: None,
             packs: Packs::default(),
+            cli_reload: control::CliReload::default(),
             readings: Vec::new(),
             cfg: Config::load(),
             widget: widget::WidgetState::default(),
@@ -114,41 +118,67 @@ impl App {
         }
     }
 
-    fn reload_packs(&mut self) -> bool {
+    fn reload_packs(&mut self) -> Result<(), Rejected> {
         if self.packs.reload == ReloadStatus::Running {
-            return false;
+            return Err(Rejected::Busy);
         }
-        let queued = self.worker.as_ref().is_some_and(Worker::reload);
+        let queued = !self.exiting && self.worker.as_ref().is_some_and(Worker::reload);
         self.packs.reload = if queued {
             ReloadStatus::Running
         } else {
             ReloadStatus::Unavailable
         };
         self.publish_panel();
-        queued
+        queued.then_some(()).ok_or(Rejected::Unavailable)
+    }
+
+    fn reload_from_cli(&mut self, now: Instant) -> LRESULT {
+        if !self.cli_reload.has_room(now) {
+            return control::RELOAD_BUSY;
+        }
+        match self.reload_packs() {
+            Ok(()) => self.cli_reload.begin(now),
+            Err(Rejected::Busy) => control::RELOAD_BUSY,
+            Err(_) => control::RELOAD_UNAVAILABLE,
+        }
+    }
+
+    fn finish_reload(&mut self, outcome: Outcome) {
+        self.cli_reload.complete(outcome);
+        self.complete_panel_operation(Operation::ReloadPacks, outcome);
     }
 
     fn pack_results(&mut self) {
         while let Some(event) = self.worker.as_ref().and_then(|w| w.packs.try_recv().ok()) {
-            match event {
-                PackEvent::Initialized(packs) => self.commit_packs(packs),
+            let outcome = match event {
+                PackEvent::Initialized(packs) => {
+                    self.commit_packs(packs);
+                    None
+                }
                 PackEvent::Reloaded(Ok(packs)) => {
                     self.commit_packs(packs);
                     self.packs.reload = ReloadStatus::Succeeded;
                     self.invalidate_connections();
                     self.refresh_deferred = true;
+                    Some(Outcome::Succeeded)
                 }
                 PackEvent::Reloaded(Err(e)) => {
-                    self.packs.reload = match e.kind() {
-                        io::ErrorKind::InvalidData => ReloadStatus::InvalidPack,
-                        _ => ReloadStatus::ReadFailed,
+                    let (status, outcome) = if e.kind() == io::ErrorKind::InvalidData {
+                        (ReloadStatus::InvalidPack, Outcome::InvalidPack)
+                    } else {
+                        (ReloadStatus::ReadFailed, Outcome::ReadFailed)
                     };
+                    self.packs.reload = status;
+                    Some(outcome)
                 }
-            }
+            };
             if self.refresh_deferred {
                 self.refresh();
             }
             self.publish_panel();
+            if let Some(outcome) = outcome {
+                self.finish_reload(outcome);
+            }
         }
     }
 
@@ -175,11 +205,30 @@ impl App {
     }
 
     fn refresh(&mut self) {
+        self.queue_refresh();
+    }
+
+    fn refresh_from_panel(&mut self) -> Result<(), Rejected> {
+        if self.exiting || !self.worker.as_ref().is_some_and(Worker::available) {
+            return Err(Rejected::Unavailable);
+        }
+        if self.active_scan.is_some()
+            || self.packs.revision.is_none()
+            || self.packs.reload == ReloadStatus::Running
+        {
+            return Err(Rejected::Busy);
+        }
+        self.queue_refresh()
+            .then_some(())
+            .ok_or(Rejected::Unavailable)
+    }
+
+    fn queue_refresh(&mut self) -> bool {
         // Don't enqueue a scan behind an uncommitted catalog. Any already
         // admitted scan is ahead of the reload in the worker's FIFO.
         if self.packs.revision.is_none() || self.packs.reload == ReloadStatus::Running {
             self.refresh_deferred = true;
-            return;
+            return false;
         }
         self.refresh_deferred = false;
         if matches!(
@@ -198,6 +247,9 @@ impl App {
             self.last_scan = id;
             self.active_scan = Some(id);
             self.publish_panel();
+            true
+        } else {
+            false
         }
     }
 
@@ -232,20 +284,37 @@ impl App {
         ) else {
             return;
         };
-        let follow_up = if complete {
+        let follow_up = if complete.is_some() {
             self.active_scan = None;
             self.refresh_state.finish()
         } else {
             false
         };
         if let Some(result) = result {
-            self.apply_readings(result, complete);
+            self.apply_readings(result, complete.is_some());
         } else {
             self.publish_panel();
+        }
+        if let Some(outcome) = complete {
+            self.complete_panel_operation(Operation::Refresh, outcome);
         }
         if follow_up {
             self.refresh();
         }
+    }
+
+    fn worker_stopped(&mut self) {
+        self.refresh_state = RefreshState::Idle;
+        self.refresh_deferred = false;
+        self.scan_failed = true;
+        if self.active_scan.take().is_some() {
+            self.complete_panel_operation(Operation::Refresh, Outcome::Unavailable);
+        }
+        if self.packs.reload == ReloadStatus::Running {
+            self.packs.reload = ReloadStatus::Unavailable;
+            self.finish_reload(Outcome::Unavailable);
+        }
+        self.publish_panel();
     }
 
     fn apply_readings(&mut self, result: io::Result<Vec<Reading>>, complete: bool) {
@@ -340,8 +409,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         };
         if app.exiting
             && !(hwnd == app.host
-                && (matches!(msg, WM_EXIT | WM_QUIT_REQUEST | frontend::MESSAGE)
-                    || (msg == WM_TIMER && wp == frontend::TIMER)))
+                && (matches!(
+                    msg,
+                    WM_EXIT | WM_QUIT_REQUEST | WM_RELOAD_RESULT | frontend::MESSAGE
+                ) || (msg == WM_TIMER && wp == frontend::TIMER)))
         {
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
@@ -398,7 +469,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 app.refresh();
                 return 1;
             }
-            WM_RELOAD_PACKS if hwnd == app.host => return isize::from(app.reload_packs()),
+            WM_RELOAD_REQUEST if hwnd == app.host => return app.reload_from_cli(Instant::now()),
+            WM_RELOAD_RESULT if hwnd == app.host => return app.cli_reload.poll(wp, Instant::now()),
+            WM_WORKER_STOPPED if hwnd == app.host => app.worker_stopped(),
             WM_PACKS if hwnd == app.host => app.pack_results(),
             WM_RESULTS if hwnd == app.host => app.results(),
             WM_OPEN if hwnd == app.host => app.open_panel(),
@@ -422,6 +495,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_EXIT if hwnd == app.host => {
                 if !app.exiting {
                     app.exiting = true;
+                    app.complete_panel_operation(Operation::Refresh, Outcome::Cancelled);
+                    app.finish_reload(Outcome::Cancelled);
                     if let Some(worker) = &app.worker {
                         worker.request_shutdown();
                     }

@@ -45,25 +45,25 @@ pub(crate) fn request_quit() -> io::Result<()> {
     wait_for_exit(process.as_handle(), EXIT_TIMEOUT_MS)
 }
 
-struct DesktopEndpoint {
+pub(super) struct DesktopEndpoint {
     class: Vec<u16>,
     instance: Vec<u16>,
 }
 
 impl DesktopEndpoint {
-    fn new() -> io::Result<Self> {
+    pub(super) fn new() -> io::Result<Self> {
         Ok(Self {
             class: wide(CLASS),
             instance: wide(&desktop_instance_name()?),
         })
     }
 
-    fn window(&self) -> HWND {
+    pub(super) fn window(&self) -> HWND {
         // SAFETY: class and instance are NUL-terminated strings owned by self.
         unsafe { FindWindowW(self.class.as_ptr(), self.instance.as_ptr()) }
     }
 
-    fn discover(&self) -> io::Result<Option<HWND>> {
+    pub(super) fn discover(&self) -> io::Result<Option<HWND>> {
         let deadline = Instant::now() + DISCOVERY_TIMEOUT;
         loop {
             let window = self.window();
@@ -104,7 +104,7 @@ impl DesktopEndpoint {
     }
 }
 
-fn window_pid(window: HWND) -> io::Result<u32> {
+pub(super) fn window_pid(window: HWND) -> io::Result<u32> {
     let mut pid = 0;
     // SAFETY: `pid` is a writable out-parameter; no window-owned memory is borrowed.
     if unsafe { GetWindowThreadProcessId(window, &mut pid) } == 0 || pid == 0 {
@@ -113,7 +113,7 @@ fn window_pid(window: HWND) -> io::Result<u32> {
     Ok(pid)
 }
 
-fn verify_host(window: HWND, endpoint: &DesktopEndpoint) -> io::Result<OwnedHandle> {
+pub(super) fn verify_host(window: HWND, endpoint: &DesktopEndpoint) -> io::Result<OwnedHandle> {
     let pid = window_pid(window)?;
     // SAFETY: OpenProcess looks up the process by ID and returns a separate owned handle.
     let raw = unsafe {
@@ -124,9 +124,7 @@ fn verify_host(window: HWND, endpoint: &DesktopEndpoint) -> io::Result<OwnedHand
         )
     };
     if raw.is_null() {
-        return Err(error(
-            "Open the BatterySentry process for exit confirmation",
-        ));
+        return Err(error("Open the BatterySentry control process"));
     }
     // SAFETY: ownership of the non-null process handle is transferred exactly once.
     let process = unsafe { OwnedHandle::from_raw_handle(raw) };
@@ -142,14 +140,14 @@ fn verify_host(window: HWND, endpoint: &DesktopEndpoint) -> io::Result<OwnedHand
     let running = OsString::from_wide(&path[..len as usize]);
     if std::fs::canonicalize(running)? != std::fs::canonicalize(std::env::current_exe()?)? {
         return Err(io::Error::other(
-            "A different copy of BatterySentry is running; use that copy to request exit",
+            "A different copy of BatterySentry is running; use that copy for this command",
         ));
     }
     // Recheck the named window after opening and inspecting its process. Do not
     // redirect the command to a newly discovered window or process on mismatch.
     if endpoint.window() != window || window_pid(window)? != pid {
         return Err(io::Error::other(
-            "The BatterySentry control window changed before exit could be requested",
+            "The BatterySentry control window changed before the command could be sent",
         ));
     }
     Ok(process)

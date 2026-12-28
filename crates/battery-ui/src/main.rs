@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod geometry;
+mod operations;
 mod panel;
 mod software;
 
@@ -187,6 +188,10 @@ impl ApplicationHandler<Host> for App {
                 view.window.request_redraw();
                 self.send(events, Client::Applied);
             }
+            Host::Operation { id, reply } => {
+                view.ui.page.requests.reply(id, reply, Instant::now());
+                view.window.request_redraw();
+            }
             Host::Toggle if view.window.is_minimized() != Some(true) => self.request_close(events),
             Host::Show | Host::Toggle => {
                 view.window.set_minimized(false);
@@ -284,11 +289,15 @@ impl ApplicationHandler<Host> for App {
         } else {
             None
         };
+        if view.ui.page.requests.expire(now) {
+            view.window.request_redraw();
+        }
         let wake = view
             .repaint
             .into_iter()
             .chain(self.stop_at)
             .chain(view.geometry.deadline())
+            .chain(view.ui.page.requests.deadline())
             .min();
         if let Some(size) = save {
             self.send(events, Client::SetWindowSize(size));
