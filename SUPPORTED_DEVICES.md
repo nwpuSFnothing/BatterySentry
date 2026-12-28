@@ -1,6 +1,6 @@
 # 接收器电量支持
 
-BatterySentry 使用 Rust 实现设备扫描、报告监听、协议编解码及 Windows HID 通信。资料见 [协议目录](protocols/README.md)，来源与许可见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+BatterySentry 使用 Rust 实现设备扫描、报告监听、协议编解码及 Windows HID 通信。协议实现位于 [`battery-hid`](crates/battery-hid/src)，资料来源与许可见 [第三方说明](THIRD_PARTY_NOTICES.md)。
 
 “已实现”表示接口匹配、请求与解析已接入，不代表已用所有实物验证。
 
@@ -27,7 +27,7 @@ BatterySentry 使用 Rust 实现设备扫描、报告监听、协议编解码及
 
 - ATK、AULA 的直接接收器与身份映射，以及表格化的鼠标、键盘、耳机、Sony 手柄、Corsair 和 ASUS Omni 路由，在 [`devices/`](devices/) 中维护。更新已有模板的规则见[设备包指南](docs/DEVICE_PACKS.md)。
 - HID++ 多槽位发现、被动上报、XInput、通用 HID 回退和底层通信仍由原生代码处理。新增协议不能只靠添加 TOML 文件完成。
-- `--check-devices` 输出的是合并后的规则和映射数量，不是已验证的实物型号数量。`protocols/` 中的 CSV 不参与运行时加载。
+- `--check-devices` 输出的是合并后的规则和映射数量，不是已验证的实物型号数量。
 
 ## 验证口径
 

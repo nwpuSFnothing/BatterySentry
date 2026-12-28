@@ -29,7 +29,7 @@ BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 
 | ATK 鼠标（接收器名称为 NK Mouse） | `373B:1216` | Usage Page `FF05`，64 字节报告 |
 | AULA F87 Pro 键盘 | `3554:FA09` | Usage Page `FF02`，Usage `0002`，20 字节报告 |
 
-还支持罗技、雷蛇、ROG、赛睿、HyperX、海盗船及多种国产外设的接收器查询；设备结果逐台更新，新增型号尚未逐台实物验证。完整范围与限制见 [设备支持说明](SUPPORTED_DEVICES.md)，协议资料见 [协议目录](protocols/README.md)。
+还支持罗技、雷蛇、ROG、赛睿、HyperX、海盗船及多种国产外设的接收器查询；设备结果逐台更新，新增型号尚未逐台实物验证。完整范围与限制见 [设备支持说明](SUPPORTED_DEVICES.md)，资料来源见 [第三方说明](THIRD_PARTY_NOTICES.md)。
 
 ## 设备包
 
@@ -53,7 +53,7 @@ BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 
 | `crates/battery-ui/` | 独立 egui CPU 窗口，提供宿主连接模式和离线预览模式 |
 | `src/taskbar.rs`、`src/taskbar/` | 原生任务栏布局与 Direct2D/DirectWrite 软件绘制 |
 | `assets/`、`images/` | 构建资源和说明截图 |
-| `docs/`、`protocols/`、`licenses/` | 维护指南、架构记录、历史协议资料和许可 |
+| `docs/`、`licenses/` | 维护指南、架构记录和许可 |
 | `scripts/package-portable.ps1` | 构建双 EXE 和归档应用许可，生成便携 ZIP |
 | `scripts/package-devices.ps1` | 独立校验和打包设备库 |
 | `target/` | Cargo 本地构建输出，不随源码分发 |

@@ -1,6 +1,6 @@
 # 第三方资料与许可
 
-BatterySentry 的原创代码采用根目录 `LICENSE` 中的 MIT 许可。协议参考资料保存在 `protocols/`，设备包 `devices/` 包含按厂商整理的型号及协议参数；相关资料的来源和原有声明如下。
+BatterySentry 的原创代码采用根目录 `LICENSE` 中的 MIT 许可。设备包 `devices/` 包含按厂商整理的型号及协议参数；协议实现与设备包所参考的资料来源及原有声明如下。
 
 ## 资料来源
 
@@ -18,6 +18,6 @@ BatterySentry 的原创代码采用根目录 `LICENSE` 中的 MIT 许可。协�
 
 ## 分发
 
-分发时保留 `LICENSE`、本文件及 `licenses/` 中的来源和许可声明。源码同时包含 `protocols/` 资料。
+分发时保留 `LICENSE`、本文件及 `licenses/` 中的来源和许可声明。
 
 程序通过 `include_str!` 嵌入项目及接收器许可与来源说明，可运行 `BatterySentry.exe --licenses` 查看。它不能替代应用分发时应随附的前台字体和 Rust 依赖许可全文。应用便携 ZIP 使用锁定的 Cargo 依赖清单，将 Windows x64 所用 Rust 依赖的许可和声明另附在 `licenses/rust/`。文档修改后的嵌入内容在下次编译时更新。

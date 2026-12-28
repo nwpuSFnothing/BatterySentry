@@ -278,28 +278,6 @@ mod tests {
         }
     }
     #[test]
-    fn migrated_razer_profiles_keep_the_legacy_effective_wait() {
-        let catalog = Catalog::build(Layer::default(), 0).unwrap();
-        for row in include_str!("../../../../protocols/razer.csv")
-            .lines()
-            .skip(1)
-        {
-            let fields: Vec<_> = row.split(',').collect();
-            let pid = u16::from_str_radix(&fields[0][2..], 16).unwrap();
-            // The original CSV parser rejected underscores, then clamped to 1 ms.
-            let legacy = fields[4].parse::<i32>().unwrap_or(-1).max(1000);
-            assert_eq!(
-                catalog
-                    .profile(0x1532, pid)
-                    .unwrap()
-                    .number("wait_us")
-                    .max(1000),
-                legacy
-            );
-        }
-    }
-
-    #[test]
     fn builtins_are_complete_and_external_tree_round_trips() {
         let base = Catalog::build(Layer::default(), 0).unwrap();
         assert!(base.direct.len() >= 2);

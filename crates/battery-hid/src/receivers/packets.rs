@@ -1,4 +1,4 @@
-//! Packet encoding/decoding from the wire-format notes in protocols/README.md.
+//! Packet encoders and decoders for wireless receiver protocols.
 use super::{Adapter, Kind, Sample, exchange, path_number, reading};
 use crate::{
     catalog::{Catalog, CorsairRoute, Model, Table},
