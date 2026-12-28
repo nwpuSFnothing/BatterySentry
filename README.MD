@@ -2,6 +2,10 @@
 
 [重构进度](docs/refactoring-progress.md) · [迁移计划与验收标准](docs/egui-migration-plan.md) · [设备支持](SUPPORTED_DEVICES.md) · [设备包维护](#设备包)
 
+## 便携 ZIP
+
+解压整个 Windows x64 ZIP 到同一目录，再运行 `BatterySentry.exe`，不需要安装器。两个 EXE 必须来自同一份 ZIP；设置仍存于 `%LOCALAPPDATA%\BatterySentry\settings.toml`。见[使用、升级和退回说明](docs/portable-release.md)。
+
 ## 功能
 
 BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 无线外设电量工具，可在任务栏和设备面板显示电量及充电状态，支持手动与定时刷新、历史读数缓存、开机自启、托盘图标开关、窗口缩放和设备列表滚动。
@@ -50,6 +54,7 @@ BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 
 | `src/taskbar.rs`、`src/taskbar/` | 原生任务栏布局与 Direct2D/DirectWrite 软件绘制 |
 | `assets/`、`images/` | 构建资源和说明截图 |
 | `docs/`、`protocols/`、`licenses/` | 维护指南、架构记录、历史协议资料和许可 |
+| `scripts/package-portable.ps1` | 构建双 EXE 和归档应用许可，生成便携 ZIP |
 | `scripts/package-devices.ps1` | 独立校验和打包设备库 |
 | `target/` | Cargo 本地构建输出，不随源码分发 |
 
