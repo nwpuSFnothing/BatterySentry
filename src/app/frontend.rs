@@ -260,7 +260,7 @@ impl App {
             failed: self.scan_failed,
             interval: self.cfg.interval,
             packs: self.packs,
-            window_size: self.cfg.initial_size(),
+            window_size: self.cfg.window_size,
             size_save_failed: self.frontend.as_ref().is_some_and(|s| s.size_save_failed),
         }
     }
@@ -544,7 +544,7 @@ impl App {
                 }
                 Client::SetWindowSize(size) => {
                     let mut candidate = self.cfg;
-                    candidate.egui_size = Some(size);
+                    candidate.window_size = Some(size);
                     s.size_save_failed =
                         !size.valid() || candidate.save_if_changed(&mut self.cfg).is_err();
                     self.publish_panel();

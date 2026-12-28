@@ -86,7 +86,10 @@ impl App {
             packs: Packs::default(),
             cli_reload: control::CliReload::default(),
             readings: Vec::new(),
-            cfg: Config::load(),
+            cfg: Config::load().unwrap_or_else(|e| {
+                eprintln!("Settings: {e}; using defaults");
+                Config::default()
+            }),
             widget: widget::WidgetState::default(),
             refresh_state: RefreshState::default(),
             refresh_deferred: false,
