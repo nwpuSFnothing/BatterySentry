@@ -183,6 +183,119 @@ mod tests {
     }
 
     #[test]
+    fn passive_reports_wake_a_blocked_scan_then_return_to_the_idle_worker() {
+        use crate::{
+            Scanner,
+            model::{BatteryValue, Detail, Reading},
+            receivers::{ListenerEvent, Report},
+        };
+        use std::time::Instant;
+        let mut scanner = Scanner {
+            standard_interfaces: Some(Groups::new(vec![iface("blocked", 1)])),
+            ..Scanner::default()
+        };
+        let (idle, wakes) = mpsc::channel();
+        scanner.set_notify(move || idle.send(()).unwrap());
+        scanner.reports.paths.insert("path".into(), 2);
+        let deliver = scanner.reports.listener_channel();
+        let row = |n: Option<u8>| Reading {
+            device_key: "same".into(),
+            name: "receiver".into(),
+            identity: String::new(),
+            value: n.map(BatteryValue::Percent),
+            observed_at: n.map(|_| Instant::now()),
+            last_known: None,
+            detail: if n.is_some() {
+                Detail::Connected
+            } else {
+                Detail::NoReply
+            },
+        };
+        let report = |generation, n| {
+            deliver(ListenerEvent::Packet(Report {
+                path: "path".into(),
+                generation,
+                at: Instant::now(),
+                row: row(Some(n)),
+            }))
+        };
+        // The first report is queued before execute installs the scan wake.
+        report(2, 70);
+        wakes.try_recv().unwrap();
+        let (ack, rx) = mpsc::channel();
+        let rx = Mutex::new(rx);
+        let wait = || {
+            rx.lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+        };
+        let mut values = HashMap::new();
+        let mut published = Vec::new();
+        scanner
+            .execute(
+                &[],
+                Instant::now(),
+                &mut values,
+                &mut |reading| {
+                    published.push(reading.value_text());
+                    ack.send(()).unwrap();
+                },
+                |_| {
+                    wait();
+                    report(1, 5); // stale generation
+                    report(2, 69);
+                    wait(); // cannot finish until the scanner publishes the new reading
+                    row(None)
+                },
+            )
+            .unwrap();
+        assert_eq!(published, ["70%", "69%"]);
+        assert!(wakes.try_recv().is_err());
+        scanner.store.overlay(&mut values, &[], Instant::now());
+        assert_eq!(values[&row(None).device_key].value_text(), "69%");
+        report(2, 68);
+        report(2, 67);
+        assert_eq!(wakes.try_iter().count(), 1);
+        let idle_rows = scanner.pending();
+        assert_eq!(idle_rows.len(), 1);
+        assert_eq!(idle_rows[0].value_text(), "67%");
+        assert!(scanner.pending().is_empty());
+
+        // A lost listener must also wake the next scan. Seed an older row as if
+        // another collection had already contributed it to this snapshot.
+        report(2, 66);
+        wakes.try_recv().unwrap();
+        let mut updates = Vec::new();
+        scanner
+            .execute(
+                &[],
+                Instant::now(),
+                &mut values,
+                &mut |reading| {
+                    updates.push(reading.value_text());
+                    ack.send(()).unwrap();
+                },
+                |_| {
+                    wait();
+                    deliver(ListenerEvent::Lost {
+                        path: "path".into(),
+                        generation: 2,
+                    });
+                    wait();
+                    let mut other = row(Some(32));
+                    other.device_key = "other".into();
+                    other
+                },
+            )
+            .unwrap();
+        assert_eq!(updates, ["66%", "--", "32%"]);
+        scanner.store.overlay(&mut values, &[], Instant::now());
+        assert!(!values.contains_key(&row(None).device_key));
+        assert!(wakes.try_recv().is_err());
+    }
+
+    #[test]
     fn one_receiver_reuses_caller_and_stops_between_collections() {
         let groups = Groups::new(vec![iface("same", 1), iface("same", 2)]);
         let caller = thread::current().id();

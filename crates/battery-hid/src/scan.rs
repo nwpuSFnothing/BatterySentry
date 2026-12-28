@@ -6,7 +6,9 @@ use crate::{
 };
 use std::{
     collections::HashMap,
-    io, thread,
+    io,
+    sync::{Arc, mpsc},
+    thread,
     time::{Duration, Instant},
 };
 mod planner;
@@ -83,6 +85,7 @@ impl Scanner {
             Value(Reading, Instant),
             Identity(String, Option<CachedIdentity>),
             Descriptors(standard::Groups),
+            Reports,
         }
         let catalog = &self.catalog;
         let identities = &self.identities;
@@ -91,7 +94,8 @@ impl Scanner {
         // Move the cached descriptors into this scan instead of cloning every path.
         let mut next_standard = self.standard_interfaces.take();
         thread::scope(|scope| -> io::Result<()> {
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (tx, rx) = mpsc::channel();
+            let tx = Arc::new(tx);
             let plan = planner::plan(interfaces, catalog);
             for (iface, driver) in plan.direct {
                 let sender = tx.clone();
@@ -151,6 +155,18 @@ impl Scanner {
                         let _ = generic.send(Message::Descriptors(interfaces));
                     })?;
             }
+            // Register only after all fallible spawns. The listener must never
+            // keep a scan alive, or strand reports in a failed scan's inbox.
+            let inbox = Arc::downgrade(&tx);
+            self.reports.wake_during_scan(move || {
+                inbox
+                    .upgrade()
+                    .is_some_and(|tx| tx.send(Message::Reports).is_ok())
+            });
+            // Cover reports queued just before the idle-to-scan handover.
+            for row in drain_reports(&mut self.reports, &mut self.store) {
+                publish(row);
+            }
             drop(tx);
             for message in rx {
                 match message {
@@ -160,6 +176,14 @@ impl Scanner {
                         }
                         values.insert(reading.device_key.clone(), reading.clone());
                         publish(reading);
+                    }
+                    Message::Reports => {
+                        for row in drain_reports(&mut self.reports, &mut self.store) {
+                            // Final overlay supplies the current passive value. Never
+                            // revive an earlier active value if the listener is lost.
+                            values.remove(&row.device_key);
+                            publish(row);
+                        }
                     }
                     Message::Identity(key, identity) => next_identities.push((key, identity)),
                     Message::Descriptors(interfaces) => next_standard = Some(interfaces),
@@ -177,20 +201,7 @@ impl Scanner {
     }
 
     pub fn pending(&mut self) -> Vec<Reading> {
-        use crate::receivers::ListenerEvent;
-        let mut rows = Vec::new();
-        while let Some(event) = self.reports.try_next() {
-            match event {
-                ListenerEvent::Packet(report) => {
-                    rows.extend(self.store.accept(&self.reports.paths, report));
-                }
-                ListenerEvent::Lost { path, generation } => {
-                    self.store
-                        .disconnect(&mut self.reports.paths, &path, generation, &mut rows);
-                }
-            }
-        }
-        rows
+        drain_reports(&mut self.reports, &mut self.store)
     }
     pub fn set_notify(&mut self, notify: impl Fn() + Send + Sync + 'static) {
         self.reports.set_notify(notify);
@@ -241,10 +252,29 @@ impl Scanner {
         }
         // Only the worker publishes snapshots and deltas. Reports arriving after
         // this drain wake the worker after it has published this snapshot.
-        self.pending();
+        for row in self.pending() {
+            values.remove(&row.device_key);
+        }
         self.store.overlay(&mut values, &interfaces, Instant::now());
         Ok(sorted_readings(values))
     }
+}
+
+fn drain_reports(
+    reports: &mut crate::receivers::Reports,
+    store: &mut store::DeviceStore,
+) -> Vec<Reading> {
+    use crate::receivers::ListenerEvent;
+    let mut rows = Vec::new();
+    for event in reports.take_events() {
+        match event {
+            ListenerEvent::Packet(report) => rows.extend(store.accept(&reports.paths, report)),
+            ListenerEvent::Lost { path, generation } => {
+                store.disconnect(&mut reports.paths, &path, generation, &mut rows);
+            }
+        }
+    }
+    rows
 }
 
 fn discover_standard(

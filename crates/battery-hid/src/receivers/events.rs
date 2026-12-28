@@ -7,7 +7,7 @@ use crate::{
 use std::{
     collections::HashMap,
     io,
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -202,6 +202,7 @@ pub enum ListenerEvent {
 }
 
 type Notify = Arc<dyn Fn() + Send + Sync>;
+type ScanNotify = Box<dyn Fn() -> bool + Send>;
 type Collection = (Interface, u64);
 
 #[derive(Default)]
@@ -248,10 +249,43 @@ fn status_packets_do_not_extend_battery_lifetime_but_matching_measurements_do() 
 }
 
 #[derive(Default)]
+struct Inbox {
+    events: Vec<ListenerEvent>,
+    scan_notify: Option<ScanNotify>,
+}
+
+impl Inbox {
+    /// Keep only the newest pending state per collection and device. A loss
+    /// event is an ordering barrier, never overwritten by a later packet.
+    fn push(&mut self, event: ListenerEvent) -> bool {
+        if let ListenerEvent::Packet(next) = &event {
+            for index in (0..self.events.len()).rev() {
+                let ListenerEvent::Packet(old) = &self.events[index] else {
+                    break;
+                };
+                if old.generation == next.generation
+                    && old.path == next.path
+                    && old.row.device_key == next.row.device_key
+                {
+                    if next.at < old.at {
+                        return false;
+                    }
+                    self.events.remove(index);
+                    self.events.push(event);
+                    return false;
+                }
+            }
+        }
+        self.events.push(event);
+        self.events.len() == 1
+    }
+}
+
+#[derive(Default)]
 pub struct Reports {
     sender: Option<mpsc::Sender<Option<Vec<Collection>>>>,
     join: Option<JoinHandle<()>>,
-    incoming: Option<mpsc::Receiver<ListenerEvent>>,
+    incoming: Option<Arc<Mutex<Inbox>>>,
     next_generation: u64,
     pub paths: HashMap<String, u64>,
     notify: Option<Notify>,
@@ -267,6 +301,33 @@ impl Reports {
     pub fn set_notify(&mut self, notify: impl Fn() + Send + Sync + 'static) {
         self.notify = Some(Arc::new(notify));
     }
+    /// Return false from the callback once the scan inbox has closed. Reports
+    /// already queued before registration are drained by the new scanner.
+    pub fn wake_during_scan(&self, wake: impl Fn() -> bool + Send + 'static) {
+        if let Some(inbox) = &self.incoming {
+            inbox.lock().unwrap().scan_notify = Some(Box::new(wake));
+        }
+    }
+
+    pub(crate) fn listener_channel(&mut self) -> impl Fn(ListenerEvent) + Send + Sync + use<> {
+        let incoming = Arc::new(Mutex::new(Inbox::default()));
+        self.incoming = Some(incoming.clone());
+        let idle = self.notify.clone();
+        move |event| {
+            // One wake per pending batch. Taking the batch and rearming the
+            // notification are atomic with respect to producers.
+            let mut inbox = incoming.lock().unwrap();
+            if !inbox.push(event) || inbox.scan_notify.as_ref().is_some_and(|wake| wake()) {
+                return;
+            }
+            inbox.scan_notify = None;
+            drop(inbox);
+            if let Some(wake) = &idle {
+                wake();
+            }
+        }
+    }
+
     pub fn invalidate(&mut self) {
         // Do not reset next_generation: the reader can still enqueue old packets.
         self.paths.clear();
@@ -299,9 +360,7 @@ impl Reports {
             .collect();
         if self.sender.is_none() && !infos.is_empty() {
             let (tx, rx) = mpsc::channel::<Option<Vec<Collection>>>();
-            let (out, incoming) = mpsc::channel();
-            self.incoming = Some(incoming);
-            let notify = self.notify.clone();
+            let deliver = self.listener_channel();
             self.join = Some(
                 thread::Builder::new()
                     .name("battery-reports".into())
@@ -346,14 +405,10 @@ impl Reports {
                                     Ok(Some(b)) => b,
                                     Ok(None) => return true,
                                     Err(_) => {
-                                        deliver(
-                                            &out,
-                                            notify.as_ref(),
-                                            ListenerEvent::Lost {
-                                                path: i.path.clone(),
-                                                generation: *generation,
-                                            },
-                                        );
+                                        deliver(ListenerEvent::Lost {
+                                            path: i.path.clone(),
+                                            generation: *generation,
+                                        });
                                         return false;
                                     }
                                 };
@@ -376,16 +431,12 @@ impl Reports {
                                 };
                                 let mut value = reading(i, &slot, name, sample);
                                 value.observed_at = previous.observed_at;
-                                deliver(
-                                    &out,
-                                    notify.as_ref(),
-                                    ListenerEvent::Packet(Report {
-                                        path: i.path.clone(),
-                                        generation: *generation,
-                                        at,
-                                        row: value,
-                                    }),
-                                );
+                                deliver(ListenerEvent::Packet(Report {
+                                    path: i.path.clone(),
+                                    generation: *generation,
+                                    at,
+                                    row: value,
+                                }));
                                 true
                             });
                         }
@@ -401,15 +452,11 @@ impl Reports {
         self.paths = paths;
         Ok(())
     }
-    pub fn try_next(&self) -> Option<ListenerEvent> {
-        self.incoming.as_ref()?.try_recv().ok()
-    }
-}
-fn deliver(out: &mpsc::Sender<ListenerEvent>, notify: Option<&Notify>, event: ListenerEvent) {
-    if out.send(event).is_ok()
-        && let Some(wake) = notify
-    {
-        wake();
+    pub fn take_events(&self) -> Vec<ListenerEvent> {
+        self.incoming
+            .as_ref()
+            .map(|inbox| std::mem::take(&mut inbox.lock().unwrap().events))
+            .unwrap_or_default()
     }
 }
 
@@ -427,10 +474,54 @@ fn same_path_listener_is_replaced_only_on_invalidation() {
 }
 
 #[test]
+fn pressure_coalesces_packets_without_crossing_a_loss_or_generation_boundary() {
+    let mut reports = Reports::default();
+    let (tx, wakes) = mpsc::channel();
+    reports.set_notify(move || tx.send(()).unwrap());
+    let deliver = reports.listener_channel();
+    let start = Instant::now();
+    let packet = |generation, n| {
+        let at = start + Duration::from_millis(u64::from(n));
+        deliver(ListenerEvent::Packet(Report {
+            path: "path".into(),
+            generation,
+            at,
+            row: Reading {
+                device_key: "key".into(),
+                name: String::new(),
+                identity: String::new(),
+                observed_at: Some(at),
+                value: Some(crate::model::BatteryValue::Percent(n)),
+                last_known: None,
+                detail: crate::model::Detail::Connected,
+            },
+        }));
+    };
+    for n in 1..=99 {
+        packet(1, n);
+    }
+    packet(1, 12); // reordered, not newer
+    deliver(ListenerEvent::Lost {
+        path: "path".into(),
+        generation: 1,
+    });
+    packet(1, 100);
+    packet(2, 41);
+    assert_eq!(wakes.try_iter().count(), 1);
+    assert!(matches!(reports.take_events().as_slice(), [
+        ListenerEvent::Packet(old), ListenerEvent::Lost { generation: 1, .. },
+        ListenerEvent::Packet(late), ListenerEvent::Packet(new),
+    ] if old.row.value_text() == "99%" && late.generation == 1 && new.generation == 2));
+    packet(2, 42);
+    assert_eq!(wakes.try_iter().count(), 1);
+}
+
+#[test]
 fn idle_report_is_queued_before_wakeup_without_refresh() {
-    let (out, rx) = mpsc::channel();
+    let mut reports = Reports::default();
     let (tx, woken) = mpsc::channel();
-    let notify: Notify = Arc::new(move || tx.send(()).unwrap());
+    reports.set_notify(move || tx.send(()).unwrap());
+    let deliver = reports.listener_channel();
     let row = Reading {
         device_key: "test".into(),
         name: String::new(),
@@ -440,18 +531,16 @@ fn idle_report_is_queued_before_wakeup_without_refresh() {
         last_known: None,
         detail: crate::model::Detail::Connected,
     };
-    deliver(
-        &out,
-        Some(&notify),
-        ListenerEvent::Packet(Report {
-            path: "test".into(),
-            generation: 1,
-            at: std::time::Instant::now(),
-            row: row.clone(),
-        }),
-    );
+    deliver(ListenerEvent::Packet(Report {
+        path: "test".into(),
+        generation: 1,
+        at: std::time::Instant::now(),
+        row: row.clone(),
+    }));
     woken.try_recv().unwrap();
-    assert!(matches!(rx.try_recv(), Ok(ListenerEvent::Packet(packet)) if packet.row == row));
+    assert!(
+        matches!(reports.take_events().as_slice(), [ListenerEvent::Packet(packet)] if packet.row == row)
+    );
 }
 
 impl Drop for Reports {
