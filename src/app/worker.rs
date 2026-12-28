@@ -2,10 +2,11 @@
 //! enumeration, HID queries, catalog I/O and listener joins stay off that thread.
 use super::{WM_PACKS, WM_RESULTS, refresh::Request, schedule::Schedule};
 use crate::model::Reading;
-use battery_hid::{Scanner, Shutdown};
-use battery_ipc::PackSource;
+use battery_hid::{ScanReading, Scanner, Shutdown};
+use battery_ipc::{PackRevision, PackSource};
 use std::{
     io,
+    path::Path,
     sync::{
         Arc,
         mpsc::{self, Receiver, Sender},
@@ -29,22 +30,76 @@ fn pack_source(scanner: &Scanner) -> PackSource {
 }
 
 enum Work {
-    Scan(Request, u64),
+    Scan {
+        request: Request,
+        id: ScanId,
+        generation: u64,
+    },
     Reload,
     Stop,
 }
-pub(super) struct ScanResult {
-    pub(super) values: Vec<Reading>,
-    pub(super) complete: bool,
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct ScanId(pub(super) u64);
+
+impl ScanId {
+    pub(super) fn next(self) -> Self {
+        Self(self.0.checked_add(1).expect("scan sequence exhausted u64"))
+    }
 }
-pub(super) type Event = (u64, io::Result<ScanResult>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Source {
+    pub(super) generation: u64,
+    pub(super) packs: PackRevision,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Scan {
+    pub(super) id: ScanId,
+    pub(super) source: Source,
+}
+
+pub(super) enum Event {
+    Active(Scan, Reading),
+    Passive(Source, Reading),
+    Finished(Scan, io::Result<Vec<Reading>>),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ActivePacks {
+    pub(super) source: PackSource,
+    pub(super) revision: PackRevision,
+}
+
+impl ActivePacks {
+    fn initial(scanner: &Scanner) -> Self {
+        Self {
+            source: pack_source(scanner),
+            revision: PackRevision::FIRST,
+        }
+    }
+
+    fn reload(self, scanner: &mut Scanner, dir: &Path) -> io::Result<Self> {
+        scanner.reload(dir)?;
+        Ok(Self {
+            source: pack_source(scanner),
+            revision: self.revision.next(),
+        })
+    }
+}
+
+pub(super) enum PackEvent {
+    Initialized(ActivePacks),
+    Reloaded(io::Result<ActivePacks>),
+}
 
 #[derive(Clone)]
 struct Publisher {
     address: usize,
     stop: Shutdown,
     results: Sender<Event>,
-    packs: Sender<(bool, io::Result<PackSource>)>,
+    packs: Sender<PackEvent>,
 }
 impl Publisher {
     fn wake(&self, message: u32) {
@@ -53,24 +108,15 @@ impl Publisher {
             PostMessageW(self.address as HWND, message, 0, 0);
         }
     }
-    fn packs(&self, reload: bool, source: io::Result<PackSource>) {
-        if !self.stop.requested() && self.packs.send((reload, source)).is_ok() {
+    fn packs(&self, event: PackEvent) {
+        if !self.stop.requested() && self.packs.send(event).is_ok() {
             self.wake(WM_PACKS);
         }
     }
-    fn result(&self, generation: u64, result: io::Result<ScanResult>) {
-        if !self.stop.requested() && self.results.send((generation, result)).is_ok() {
+    fn result(&self, event: Event) {
+        if !self.stop.requested() && self.results.send(event).is_ok() {
             self.wake(WM_RESULTS);
         }
-    }
-    fn delta(&self, generation: u64, row: Reading) {
-        self.result(
-            generation,
-            Ok(ScanResult {
-                values: vec![row],
-                complete: false,
-            }),
-        );
     }
 }
 
@@ -84,16 +130,20 @@ async fn coordinate(mut rx: commands::Receiver<Work>, host: Publisher) -> io::Re
         scanner
     })
     .await?;
-    host.packs(false, Ok(pack_source(&scanner)));
-    // The generation belongs to the enumeration that opened the listeners.
-    let mut generation = 0;
+    let mut active_packs = ActivePacks::initial(&scanner);
+    host.packs(PackEvent::Initialized(active_packs));
+    // A listener belongs to the enumeration and catalog that opened it.
+    let mut listener_source = None;
     while !host.stop.requested() {
         let work = tokio::select! {
             biased;
             work = rx.recv() => work,
             () = reports.notified() => {
-                for row in scanner.pending() {
-                    host.delta(generation, row);
+                let rows = scanner.pending();
+                if let Some(source) = listener_source {
+                    for row in rows {
+                        host.result(Event::Passive(source, row));
+                    }
                 }
                 // Frequent reports must not starve the independent deadline task.
                 tokio::task::yield_now().await;
@@ -108,36 +158,48 @@ async fn coordinate(mut rx: commands::Receiver<Work>, host: Publisher) -> io::Re
             Some(Work::Reload) => {
                 let (next, result) = spawn_blocking(move || {
                     let result = crate::catalog::Catalog::directory()
-                        .and_then(|dir| scanner.reload(&dir))
-                        .map(|()| pack_source(&scanner));
+                        .and_then(|dir| active_packs.reload(&mut scanner, &dir));
                     (scanner, result)
                 })
                 .await?;
                 scanner = next;
-                host.packs(true, result);
+                if let Ok(next) = result {
+                    active_packs = next;
+                    listener_source = None;
+                }
+                host.packs(PackEvent::Reloaded(result));
             }
-            Some(Work::Scan(request, next)) => {
-                let invalidate = request == Request::Rescan || generation != next;
-                generation = next;
+            Some(Work::Scan {
+                request,
+                id,
+                generation,
+            }) => {
+                let source = Source {
+                    generation,
+                    packs: active_packs.revision,
+                };
+                let scan = Scan { id, source };
+                let invalidate =
+                    listener_source.is_some_and(|old| old != source || request == Request::Rescan);
+                listener_source = Some(source);
                 let output = host.clone();
-                // Move, never share, the scanner. Its scan inbox still delivers
-                // passive reports while native query threads are waiting.
+                // Move, never share, the scanner. Listener reports keep their
+                // own provenance even when the scan inbox delivers them.
                 let (returned, result) = spawn_blocking(move || {
                     if invalidate {
                         scanner.invalidate_connections();
                     }
-                    let result =
-                        scanner
-                            .scan_with(|row| output.delta(generation, row))
-                            .map(|values| ScanResult {
-                                values,
-                                complete: true,
-                            });
+                    let result = scanner.scan_with_origin(|update| {
+                        output.result(match update {
+                            ScanReading::Active(row) => Event::Active(scan, row),
+                            ScanReading::Passive(row) => Event::Passive(source, row),
+                        })
+                    });
                     (scanner, result)
                 })
                 .await?;
                 scanner = returned;
-                host.result(generation, result);
+                host.result(Event::Finished(scan, result));
             }
         }
     }
@@ -152,7 +214,7 @@ pub(super) struct Worker {
     commands: commands::Sender<Work>,
     results: Receiver<Event>,
     pub(super) schedule: Schedule,
-    pub(super) packs: Receiver<(bool, io::Result<PackSource>)>,
+    pub(super) packs: Receiver<PackEvent>,
     join: Option<JoinHandle<()>>,
 }
 impl Worker {
@@ -200,9 +262,13 @@ impl Worker {
     pub(super) fn reload(&self) -> bool {
         self.commands.try_send(Work::Reload).is_ok()
     }
-    pub(super) fn request(&self, request: Request, generation: u64) -> bool {
+    pub(super) fn request(&self, request: Request, id: ScanId, generation: u64) -> bool {
         self.commands
-            .try_send(Work::Scan(request, generation))
+            .try_send(Work::Scan {
+                request,
+                id,
+                generation,
+            })
             .is_ok()
     }
     pub(super) fn try_result(&self) -> Option<Event> {
@@ -221,5 +287,65 @@ impl Drop for Worker {
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, time::SystemTime};
+
+    #[test]
+    fn successful_catalog_commits_advance_revision_even_with_the_same_file_count() -> io::Result<()>
+    {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .expect("test system clock is after Unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "BatterySentry-revisions-{}-{nonce}",
+            std::process::id()
+        ));
+        struct Cleanup<'root>(&'root Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(self.0);
+            }
+        }
+        let dir = root.join("local");
+        fs::create_dir_all(&dir)?;
+        let _cleanup = Cleanup(&root);
+        let file = dir.join("models.toml");
+        let write_valid = |name| {
+            fs::write(
+                &file,
+                format!(
+                    "schema_version=1\npack_version='test'\n[[models]]\nreceiver='atk-nk-receiver'\ncid=2\nmid=[4]\nname='{name}'"
+                ),
+            )
+        };
+        let mut scanner = Scanner::default();
+        let initial = ActivePacks::initial(&scanner);
+        assert_eq!(initial.revision, PackRevision::FIRST);
+        write_valid("First override")?;
+        let first = initial.reload(&mut scanner, &root)?;
+        assert_eq!(first.source, PackSource::External(1));
+        assert_eq!(first.revision, initial.revision.next());
+
+        fs::write(&file, "[[models]")?;
+        let failure = first
+            .reload(&mut scanner, &root)
+            .expect_err("invalid pack was committed");
+        assert_eq!(failure.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(pack_source(&scanner), first.source);
+        write_valid("Second override")?;
+        let second = first.reload(&mut scanner, &root)?;
+        assert_eq!(second.source, first.source);
+        assert_eq!(
+            second.revision,
+            first.revision.next(),
+            "a failed reload must not consume a revision"
+        );
+        Ok(())
     }
 }

@@ -37,7 +37,7 @@ use windows_sys::Win32::{
         WindowsAndMessaging::*,
     },
 };
-use worker::Worker;
+use worker::{ActivePacks, PackEvent, ScanId, Source, Worker};
 
 const WM_DUE: u32 = WM_APP + 8;
 const WM_QUIT_REQUEST: u32 = WM_APP + 9;
@@ -62,6 +62,9 @@ struct App {
     cfg: Config,
     widget: widget::WidgetState,
     refresh_state: RefreshState,
+    refresh_deferred: bool,
+    last_scan: ScanId,
+    active_scan: Option<ScanId>,
     generation: u64,
     taskbar: u32,
     scan_failed: bool,
@@ -82,6 +85,9 @@ impl App {
             cfg: Config::load(),
             widget: widget::WidgetState::default(),
             refresh_state: RefreshState::default(),
+            refresh_deferred: false,
+            last_scan: ScanId::default(),
+            active_scan: None,
             generation: 0,
             taskbar: 0,
             scan_failed: false,
@@ -123,27 +129,32 @@ impl App {
     }
 
     fn pack_results(&mut self) {
-        while let Some((reload, result)) =
-            self.worker.as_ref().and_then(|w| w.packs.try_recv().ok())
-        {
-            match result {
-                Ok(source) => {
-                    self.packs.active = source;
-                    if reload {
-                        self.packs.reload = ReloadStatus::Succeeded;
-                        self.invalidate_connections();
-                        self.refresh();
-                    }
+        while let Some(event) = self.worker.as_ref().and_then(|w| w.packs.try_recv().ok()) {
+            match event {
+                PackEvent::Initialized(packs) => self.commit_packs(packs),
+                PackEvent::Reloaded(Ok(packs)) => {
+                    self.commit_packs(packs);
+                    self.packs.reload = ReloadStatus::Succeeded;
+                    self.invalidate_connections();
+                    self.refresh_deferred = true;
                 }
-                Err(e) => {
+                PackEvent::Reloaded(Err(e)) => {
                     self.packs.reload = match e.kind() {
                         io::ErrorKind::InvalidData => ReloadStatus::InvalidPack,
                         _ => ReloadStatus::ReadFailed,
-                    }
+                    };
                 }
+            }
+            if self.refresh_deferred {
+                self.refresh();
             }
             self.publish_panel();
         }
+    }
+
+    fn commit_packs(&mut self, packs: ActivePacks) {
+        self.packs.active = packs.source;
+        self.packs.revision = Some(packs.revision);
     }
 
     fn invalidate_connections(&mut self) {
@@ -164,6 +175,13 @@ impl App {
     }
 
     fn refresh(&mut self) {
+        // Don't enqueue a scan behind an uncommitted catalog. Any already
+        // admitted scan is ahead of the reload in the worker's FIFO.
+        if self.packs.revision.is_none() || self.packs.reload == ReloadStatus::Running {
+            self.refresh_deferred = true;
+            return;
+        }
+        self.refresh_deferred = false;
         if matches!(
             self.refresh_state,
             RefreshState::Dirty | RefreshState::RunningDirty
@@ -171,11 +189,14 @@ impl App {
         {
             worker.schedule.debounce(None);
         }
+        let id = self.last_scan.next();
         if self.refresh_state.request(|request| {
             self.worker
                 .as_ref()
-                .is_some_and(|worker| worker.request(request, self.generation))
+                .is_some_and(|worker| worker.request(request, id, self.generation))
         }) {
+            self.last_scan = id;
+            self.active_scan = Some(id);
             self.publish_panel();
         }
     }
@@ -202,12 +223,21 @@ impl App {
         let Some(worker) = &self.worker else { return };
         let Some(batch::Batch { result, complete }) = batch::drain(
             &self.readings,
-            self.generation,
+            self.packs.revision.map(|packs| Source {
+                generation: self.generation,
+                packs,
+            }),
+            self.active_scan,
             std::iter::from_fn(|| worker.try_result()),
         ) else {
             return;
         };
-        let follow_up = complete && self.refresh_state.finish();
+        let follow_up = if complete {
+            self.active_scan = None;
+            self.refresh_state.finish()
+        } else {
+            false
+        };
         if let Some(result) = result {
             self.apply_readings(result, complete);
         } else {

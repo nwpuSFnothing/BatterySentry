@@ -10,4 +10,4 @@ mod scan;
 pub mod win;
 
 pub use hid::{Shutdown, enumerate};
-pub use scan::{Scanner, scan};
+pub use scan::{ScanReading, Scanner, scan};

@@ -14,6 +14,16 @@ use std::{
 mod planner;
 mod standard;
 mod store;
+
+/// Distinguishes active query progress from listener updates delivered during a scan.
+#[derive(Debug)]
+pub enum ScanReading {
+    /// A measurement or state change from the current active query.
+    Active(Reading),
+    /// A measurement or state change from the current listener connection.
+    Passive(Reading),
+}
+
 /// The worker owns descriptor/identity caches; query threads only publish messages.
 #[derive(Debug, Default)]
 pub struct Scanner {
@@ -78,7 +88,7 @@ impl Scanner {
         interfaces: &[Interface],
         now: Instant,
         values: &mut HashMap<DeviceId, Reading>,
-        publish: &mut impl FnMut(Reading),
+        publish: &mut impl FnMut(ScanReading),
         read_standard: impl Fn(&Interface) -> Reading + Send + Sync,
     ) -> io::Result<()> {
         enum Message {
@@ -165,7 +175,7 @@ impl Scanner {
             });
             // Cover reports queued just before the idle-to-scan handover.
             for row in drain_reports(&mut self.reports, &mut self.store) {
-                publish(row);
+                publish(ScanReading::Passive(row));
             }
             drop(tx);
             for message in rx {
@@ -175,14 +185,14 @@ impl Scanner {
                             continue;
                         }
                         values.insert(reading.device_key.clone(), reading.clone());
-                        publish(reading);
+                        publish(ScanReading::Active(reading));
                     }
                     Message::Reports => {
                         for row in drain_reports(&mut self.reports, &mut self.store) {
                             // Final overlay supplies the current passive value. Never
                             // revive an earlier active value if the listener is lost.
                             values.remove(&row.device_key);
-                            publish(row);
+                            publish(ScanReading::Passive(row));
                         }
                     }
                     Message::Identity(key, identity) => next_identities.push((key, identity)),
@@ -220,6 +230,19 @@ impl Scanner {
         self.scan_with(|_| {})
     }
     pub fn scan_with(&mut self, mut publish: impl FnMut(Reading)) -> io::Result<Vec<Reading>> {
+        self.scan_with_origin(|update| match update {
+            ScanReading::Active(row) | ScanReading::Passive(row) => publish(row),
+        })
+    }
+
+    /// Runs a scan, reporting query progress and listener events with their origin.
+    ///
+    /// # Errors
+    /// Returns an error if discovery, worker setup or shutdown interrupts the scan.
+    pub fn scan_with_origin(
+        &mut self,
+        mut publish: impl FnMut(ScanReading),
+    ) -> io::Result<Vec<Reading>> {
         let now = Instant::now();
         hid::Shutdown::check(self.shutdown.as_ref())?;
         let interfaces = self.discover(now)?;

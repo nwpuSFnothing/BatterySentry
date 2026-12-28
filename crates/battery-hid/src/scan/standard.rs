@@ -127,7 +127,7 @@ mod tests {
     #[test]
     fn scanner_publishes_healthy_rows_before_a_slow_query_returns_and_reuses_groups() {
         use crate::{
-            Scanner,
+            ScanReading, Scanner,
             model::{BatteryValue, Detail, Reading},
         };
         use std::time::Instant;
@@ -145,7 +145,10 @@ mod tests {
                     &[],
                     Instant::now(),
                     &mut values,
-                    &mut |row| {
+                    &mut |update| {
+                        let ScanReading::Active(row) = update else {
+                            panic!("expected active query progress");
+                        };
                         if row.name == "fast" {
                             assert_eq!(row.value, Some(BatteryValue::Percent(percent)));
                             release.send(()).unwrap();
@@ -185,7 +188,7 @@ mod tests {
     #[test]
     fn passive_reports_wake_a_blocked_scan_then_return_to_the_idle_worker() {
         use crate::{
-            Scanner,
+            ScanReading, Scanner,
             model::{BatteryValue, Detail, Reading},
             receivers::{ListenerEvent, Report},
         };
@@ -237,7 +240,10 @@ mod tests {
                 &[],
                 Instant::now(),
                 &mut values,
-                &mut |reading| {
+                &mut |update| {
+                    let ScanReading::Passive(reading) = update else {
+                        panic!("both prequeued and mid-scan listener updates stay passive");
+                    };
                     published.push(reading.value_text());
                     ack.send(()).unwrap();
                 },
@@ -272,8 +278,12 @@ mod tests {
                 &[],
                 Instant::now(),
                 &mut values,
-                &mut |reading| {
-                    updates.push(reading.value_text());
+                &mut |update| {
+                    let (origin, reading) = match update {
+                        ScanReading::Active(row) => ("active", row),
+                        ScanReading::Passive(row) => ("passive", row),
+                    };
+                    updates.push((origin, reading.value_text()));
                     ack.send(()).unwrap();
                 },
                 |_| {
@@ -289,7 +299,14 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(updates, ["66%", "--", "32%"]);
+        let updates: Vec<_> = updates
+            .iter()
+            .map(|(source, text)| (*source, text.as_str()))
+            .collect();
+        assert_eq!(
+            updates,
+            [("passive", "66%"), ("passive", "--"), ("active", "32%")]
+        );
         scanner.store.overlay(&mut values, &[], Instant::now());
         assert!(!values.contains_key(&row(None).device_key));
         assert!(wakes.try_recv().is_err());

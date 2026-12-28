@@ -2,9 +2,13 @@
 #![forbid(unsafe_code)]
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::io::{self, Read, Write};
+use std::{
+    fmt,
+    io::{self, Read, Write},
+    num::NonZeroU64,
+};
 
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 
 /// Normal client area in logical points, never a maximized outer window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,9 +53,39 @@ pub enum ReloadStatus {
     Unavailable,
 }
 
+/// Identifies a committed device catalog, scoped to one host lifetime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PackRevision(NonZeroU64);
+
+impl PackRevision {
+    /// Revision assigned to the first usable catalog, including a fallback.
+    pub const FIRST: Self = Self(NonZeroU64::MIN);
+
+    /// Returns the revision to commit after a successful catalog replacement.
+    ///
+    /// # Panics
+    /// Panics if the revision sequence has exhausted `u64`.
+    pub fn next(self) -> Self {
+        Self(
+            self.0
+                .checked_add(1)
+                .expect("catalog revision exhausted u64"),
+        )
+    }
+}
+
+impl fmt::Display for PackRevision {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(out)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Packs {
     pub active: PackSource,
+    /// Absent until the initial catalog is ready; failed reloads leave it unchanged.
+    pub revision: Option<PackRevision>,
     pub reload: ReloadStatus,
 }
 
@@ -165,6 +199,27 @@ mod tests {
         assert_eq!(Host::receive(&mut pipe).unwrap(), Host::Show);
         assert_eq!(Client::receive(&mut pipe).unwrap(), Client::Refresh);
         assert!(pipe.is_empty());
+    }
+
+    #[test]
+    fn snapshot_keeps_active_pack_revision_separate_from_reload_status() -> io::Result<()> {
+        let update = Host::Update(Snapshot {
+            devices: Vec::new(),
+            scanning: false,
+            failed: false,
+            interval: 60,
+            packs: Packs {
+                active: PackSource::External(1),
+                revision: Some(PackRevision::FIRST.next()),
+                reload: ReloadStatus::InvalidPack,
+            },
+            window_size: None,
+            size_save_failed: false,
+        });
+        let mut bytes = Vec::new();
+        update.send(&mut bytes)?;
+        assert_eq!(Host::receive(bytes.as_slice())?, update);
+        Ok(())
     }
 
     #[test]

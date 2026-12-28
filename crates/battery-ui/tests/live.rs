@@ -80,6 +80,7 @@ fn real_panel_applies_snapshot_restores_and_exits_on_eof_or_close() {
             interval: 120,
             packs: battery_ipc::Packs {
                 active: battery_ipc::PackSource::External(3),
+                revision: Some(battery_ipc::PackRevision::FIRST),
                 reload: battery_ipc::ReloadStatus::Succeeded,
             },
             window_size: None,

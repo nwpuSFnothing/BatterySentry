@@ -284,6 +284,10 @@ impl Panel {
                 }
             };
             ui.label(RichText::new(description).color(MUTED));
+            if let Some(revision) = state.packs.revision {
+                let label = self.text("生效版本", "Active revision");
+                ui.label(RichText::new(format!("{label}: #{revision}")).color(MUTED));
+            }
             let busy = state.packs.reload == ReloadStatus::Running;
             let label = if busy {
                 self.text("正在重载…", "Reloading…")
