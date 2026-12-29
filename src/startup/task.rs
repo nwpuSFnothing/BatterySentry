@@ -16,6 +16,13 @@ use windows::{
 const SOURCE: &str = "BatterySentry/LaunchAtSignIn";
 const DELAY: &str = "PT5S";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TaskStatus {
+    Missing,
+    Current { enabled: bool },
+    OtherInstall,
+}
+
 pub(super) struct Scheduler {
     service: ITaskService,
     root: ITaskFolder,
@@ -55,14 +62,16 @@ impl Scheduler {
         }
     }
 
-    /// None means absent; a collision must never be treated as permission to replace a task.
-    pub(super) fn status(&self, exe: &Path) -> io::Result<Option<bool>> {
+    /// Distinguish a recognized older installation from an unrelated task with the same name.
+    pub(super) fn status(&self, exe: &Path) -> io::Result<TaskStatus> {
         // SAFETY: the session and task are live in this apartment. COM getters
         // return owned interfaces and write into initialized local values.
         unsafe {
             let task = match self.root.GetTask(&self.name) {
                 Ok(task) => task,
-                Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => return Ok(None),
+                Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => {
+                    return Ok(TaskStatus::Missing);
+                }
                 Err(e) => return Err(e.into()),
             };
             let def = task.Definition()?;
@@ -82,16 +91,39 @@ impl Scheduler {
             action.Path(&mut path)?;
             action.Arguments(&mut args)?;
             trigger.Enabled(&mut enabled)?;
-            if Path::new(&path.to_string()) != exe || args != ARGUMENT {
+            if args != ARGUMENT {
                 return Err(self.conflict());
             }
-            Ok(Some(task.Enabled()?.as_bool() && enabled.as_bool()))
+            let target = path.to_string();
+            let target = Path::new(&target);
+            if target == exe {
+                return Ok(TaskStatus::Current {
+                    enabled: task.Enabled()?.as_bool() && enabled.as_bool(),
+                });
+            }
+            // A moved or deleted copy still owns its old task. Do not follow
+            // the target on disk or accept an arbitrary executable name.
+            let mut user = BSTR::new();
+            let mut logon = TASK_LOGON_NONE;
+            trigger.UserId(&mut user)?;
+            def.Principal()?.LogonType(&mut logon)?;
+            if target.is_absolute()
+                && target
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.eq_ignore_ascii_case("BatterySentry.exe"))
+                && user.to_string().eq_ignore_ascii_case(&self.account)
+                && logon == TASK_LOGON_INTERACTIVE_TOKEN
+            {
+                return Ok(TaskStatus::OtherInstall);
+            }
+            Err(self.conflict())
         }
     }
 
     fn conflict(&self) -> io::Error {
         io::Error::other(format!(
-            "Task {} belongs to a different installation. Check Task Scheduler.",
+            "Task {} is not a recognized BatterySentry sign-in task. Check Task Scheduler.",
             self.name
         ))
     }
@@ -138,10 +170,14 @@ impl Scheduler {
         }
     }
 
-    pub(super) fn register(&self, exe: &Path, update: bool) -> io::Result<()> {
+    pub(super) fn register(&self, exe: &Path, previous: TaskStatus) -> io::Result<()> {
         let def = self.definition(exe)?;
         let empty = VARIANT::default();
-        let mode = if update { TASK_UPDATE } else { TASK_CREATE };
+        let mode = if previous == TaskStatus::Missing {
+            TASK_CREATE
+        } else {
+            TASK_UPDATE
+        };
         // SAFETY: definition and account belong to this session; empty password
         // and security descriptor use the logged-in user's interactive token.
         unsafe {
@@ -159,7 +195,7 @@ impl Scheduler {
     }
 
     pub(super) fn remove(&self, exe: &Path) -> io::Result<()> {
-        if self.status(exe)?.is_some() {
+        if matches!(self.status(exe)?, TaskStatus::Current { .. }) {
             // SAFETY: validated our own task, not a similarly named foreign action.
             unsafe {
                 self.root.DeleteTask(&self.name, 0)?;
@@ -222,8 +258,12 @@ mod tests {
         let mut scheduler = Scheduler::connect()?;
         scheduler.name = BSTR::from(format!("BatterySentry_Test_{}", std::process::id()));
         let exe = std::env::current_exe()?;
-        assert_eq!(scheduler.status(&exe)?, None);
-        scheduler.register(&exe, false)?;
+        // Register a recognized older copy whose target does not need to exist.
+        let old = std::env::temp_dir()
+            .join(format!("BatterySentry_Old_{}", std::process::id()))
+            .join("BatterySentry.exe");
+        assert_eq!(scheduler.status(&exe)?, TaskStatus::Missing);
+        scheduler.register(&old, TaskStatus::Missing)?;
         struct Cleanup<'a>(&'a Scheduler);
         impl Drop for Cleanup<'_> {
             fn drop(&mut self) {
@@ -234,8 +274,22 @@ mod tests {
             }
         }
         let _cleanup = Cleanup(&scheduler);
-        assert_eq!(scheduler.status(&exe)?, Some(true));
-        assert!(scheduler.remove(Path::new(r"C:\other.exe")).is_err());
+        let active = TaskStatus::Current { enabled: true };
+        assert_eq!(scheduler.status(&old)?, active);
+        assert_eq!(scheduler.status(&exe)?, TaskStatus::OtherInstall);
+        scheduler.remove(&exe)?;
+        assert_eq!(
+            scheduler.status(&old)?,
+            active,
+            "do not remove another install's task"
+        );
+        let link = old.with_extension("lnk");
+        super::super::enable(&scheduler, &exe, &link, TaskStatus::OtherInstall)?;
+        assert_eq!(scheduler.status(&exe)?, active);
+        // The test executable's filename is not the product filename, so it
+        // cannot be taken over from a different path.
+        assert!(scheduler.status(&old).is_err());
+        assert!(scheduler.remove(&old).is_err());
         // SAFETY: only modify the task just created in this test apartment.
         unsafe {
             scheduler
@@ -243,11 +297,12 @@ mod tests {
                 .GetTask(&scheduler.name)?
                 .SetEnabled(VARIANT_FALSE)?;
         }
-        assert_eq!(scheduler.status(&exe)?, Some(false));
-        scheduler.register(&exe, true)?;
-        assert_eq!(scheduler.status(&exe)?, Some(true));
+        let disabled = TaskStatus::Current { enabled: false };
+        assert_eq!(scheduler.status(&exe)?, disabled);
+        scheduler.register(&exe, disabled)?;
+        assert_eq!(scheduler.status(&exe)?, active);
         scheduler.remove(&exe)?;
-        assert_eq!(scheduler.status(&exe)?, None);
+        assert_eq!(scheduler.status(&exe)?, TaskStatus::Missing);
         Ok(())
     }
 }

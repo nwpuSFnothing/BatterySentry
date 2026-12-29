@@ -1,6 +1,7 @@
 //! CPU panel. Only the parent host opens devices or persists settings.
 #![forbid(unsafe_code)]
 
+mod fluent;
 mod geometry;
 mod operations;
 mod panel;
@@ -27,7 +28,16 @@ use winit::{
     window::{Window, WindowId},
 };
 
+#[cfg(windows)]
+use winit::{
+    platform::windows::{IconExtWindows, WindowAttributesExtWindows},
+    window::Icon,
+};
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+#[cfg(windows)]
+const APP_ICON_RESOURCE_ID: u16 = 1; // assets/ui.rc
 
 struct View {
     surface: softbuffer::Surface<OwnedDisplayHandle, Rc<Window>>,
@@ -44,21 +54,25 @@ impl View {
             .primary_monitor()
             .map(|m| geometry::logical(m.size(), m.scale_factor()));
         let size = geometry::initial(initial.as_ref().and_then(|s| s.window_size), screen);
-        let window = Rc::new(
-            events.create_window(
-                Window::default_attributes()
-                    .with_title(if initial.is_some() {
-                        "BatterySentry"
-                    } else {
-                        "BatterySentry · CPU Preview"
-                    })
-                    .with_inner_size(LogicalSize::new(size.width, size.height))
-                    .with_min_inner_size(LogicalSize::new(
-                        WindowSize::MIN.width,
-                        WindowSize::MIN.height,
-                    )),
-            )?,
-        );
+        let attributes = Window::default_attributes()
+            .with_title(if initial.is_some() {
+                "BatterySentry"
+            } else {
+                "BatterySentry · CPU Preview"
+            })
+            .with_inner_size(LogicalSize::new(size.width, size.height))
+            .with_min_inner_size(LogicalSize::new(
+                WindowSize::MIN.width,
+                WindowSize::MIN.height,
+            ));
+        #[cfg(windows)]
+        let attributes = {
+            let icon = Icon::from_resource(APP_ICON_RESOURCE_ID, None)?;
+            attributes
+                .with_window_icon(Some(icon.clone()))
+                .with_taskbar_icon(Some(icon))
+        };
+        let window = Rc::new(events.create_window(attributes)?);
         let display = softbuffer::Context::new(events.owned_display_handle())?;
         let surface = softbuffer::Surface::new(&display, window.clone())?;
         let mut ui = SoftwareUi::new();
@@ -68,7 +82,7 @@ impl View {
             egui::ViewportId::ROOT,
             &window,
             Some(window.scale_factor() as f32),
-            None,
+            window.theme(),
             None,
         );
         window.request_redraw();

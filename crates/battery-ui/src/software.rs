@@ -15,24 +15,32 @@ pub struct SoftwareUi {
     pub close: bool,
 }
 
-fn install_font(ctx: &Context, dir: &Path) -> bool {
-    let Some(bytes) = ["msyh.ttc", "simhei.ttf", "simsun.ttc"]
-        .into_iter()
-        .find_map(|name| fs::read(dir.join(name)).ok())
-    else {
-        return false;
-    };
+fn install_fonts(ctx: &Context, dir: &Path) -> bool {
     let mut fonts = FontDefinitions::default();
-    fonts
-        .font_data
-        .insert("cjk".into(), FontData::from_owned(bytes).into());
-    fonts
-        .families
-        .entry(FontFamily::Proportional)
-        .or_default()
-        .push("cjk".into());
+    let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
+    let segoe = fs::read(dir.join("segoeui.ttf")).ok();
+    let cjk = ["msyh.ttc", "simhei.ttf", "simsun.ttc"]
+        .into_iter()
+        .find_map(|name| fs::read(dir.join(name)).ok());
+    let chinese = cjk.is_some();
+    if segoe.is_none() && cjk.is_none() {
+        return false;
+    }
+    // Use the installed Windows font without bundling it in the portable ZIP.
+    if let Some(bytes) = segoe {
+        fonts
+            .font_data
+            .insert("segoe".into(), FontData::from_owned(bytes).into());
+        proportional.insert(0, "segoe".into());
+    }
+    if let Some(bytes) = cjk {
+        fonts
+            .font_data
+            .insert("cjk".into(), FontData::from_owned(bytes).into());
+        proportional.push("cjk".into());
+    }
     ctx.set_fonts(fonts);
-    true
+    chinese
 }
 
 impl SoftwareUi {
@@ -43,8 +51,8 @@ impl SoftwareUi {
 
     fn with_system_fonts(dir: Option<&Path>) -> Self {
         let context = Context::default();
-        context.set_visuals(egui::Visuals::light());
-        let page = Panel::new(dir.is_some_and(|dir| install_font(&context, dir)));
+        crate::fluent::install(&context);
+        let page = Panel::new(dir.is_some_and(|dir| install_fonts(&context, dir)));
         Self {
             context,
             page,
@@ -148,6 +156,45 @@ mod tests {
     }
 
     #[test]
+    fn fluent_frame_follows_theme_and_exposes_status_labels() {
+        let mut ui = SoftwareUi::with_system_fonts(None);
+        ui.context.enable_accesskit();
+        let (width, height) = (360, 280);
+        let mut pixels = vec![0; width * height];
+        let frame = |theme| RawInput {
+            system_theme: Some(theme),
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width as f32, height as f32),
+            )),
+            ..Default::default()
+        };
+        let out = ui.draw(frame(egui::Theme::Light), &mut pixels, width, height);
+        let light = pixels[0];
+        assert_ne!(light & 0x00FF_FFFF, 0, "light canvas must be rendered");
+        let tree = out
+            .platform_output
+            .accesskit_update
+            .expect("accessibility tree");
+        for status in ["Change sample", "Charging · 36%", "Cached · 65%", "Expired"] {
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|(_, node)| node.label() == Some(status) || node.value() == Some(status)),
+                "missing label: {status}"
+            );
+        }
+        ui.draw(frame(egui::Theme::Dark), &mut pixels, width, height);
+        assert_eq!(ui.context.theme(), egui::Theme::Dark);
+        assert_ne!(
+            pixels[0], light,
+            "canvas should change with the system theme"
+        );
+        ui.draw(frame(egui::Theme::Light), &mut pixels, width, height);
+        assert_eq!(pixels[0], light);
+    }
+
+    #[test]
     #[ignore = "requires one of the supported Windows CJK fonts"]
     fn system_chinese_font_covers_mixed_ui_text() {
         let mut ui = SoftwareUi::new();
@@ -185,7 +232,9 @@ mod tests {
             assert!(
                 !out.viewport_output[&ViewportId::ROOT]
                     .repaint_delay
-                    .is_zero()
+                    .is_zero(),
+                "unexpected idle repaint at {scale}x: {:?}",
+                ui.context.repaint_causes()
             );
         }
     }

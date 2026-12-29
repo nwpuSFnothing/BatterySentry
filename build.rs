@@ -1,9 +1,26 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
-    println!("cargo:rerun-if-changed=assets/app.rc");
-    println!("cargo:rerun-if-changed=assets/app.manifest");
-    println!("cargo:rerun-if-changed=assets/BatterySentry.ico");
+    println!("cargo:rerun-if-changed={}", file!());
+    // Both packages run this script from their own manifest directory. The
+    // frontend shares the icon, but keeps its own default linker manifest.
+    let frontend = env::var("CARGO_PKG_NAME").as_deref() == Ok("battery-ui");
+    let (assets, script) = if frontend {
+        (PathBuf::from("../../assets"), "ui.rc")
+    } else {
+        (PathBuf::from("assets"), "app.rc")
+    };
+    println!("cargo:rerun-if-changed={}", assets.join(script).display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        assets.join("BatterySentry.ico").display()
+    );
+    if !frontend {
+        println!(
+            "cargo:rerun-if-changed={}",
+            assets.join("app.manifest").display()
+        );
+    }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -29,13 +46,13 @@ fn main() {
         PathBuf::from(env::var_os("OUT_DIR").expect("Cargo OUT_DIR")).join("BatterySentry.res");
     let status = Command::new(rc)
         .arg("/nologo")
-        .arg("/Iassets")
+        .current_dir(assets)
         .arg(format!("/fo{}", output.display()))
-        .arg("assets/app.rc")
+        .arg(script)
         .status()
         .expect("Run resource compiler");
     assert!(status.success(), "Resource compiler failed");
-    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+    if !frontend && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg=/MANIFEST:NO");
     }
     println!("cargo:rustc-link-arg={}", output.display());

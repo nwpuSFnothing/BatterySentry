@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     ptr,
 };
-use task::Scheduler;
+use task::{Scheduler, TaskStatus};
 use windows::{
     Win32::{
         System::Com::{
@@ -114,23 +114,23 @@ pub fn migrate() -> io::Result<()> {
     if owns_link(&link, &exe)? {
         let scheduler = Scheduler::connect()?;
         let previous = scheduler.status(&exe)?;
-        if previous != Some(false) {
+        // Only an explicit switch-on in settings may take over another path.
+        if matches!(
+            previous,
+            TaskStatus::Missing | TaskStatus::Current { enabled: true }
+        ) {
             enable(&scheduler, &exe, &link, previous)?;
         }
     }
     Ok(())
 }
 
-fn enable(
-    scheduler: &Scheduler,
-    exe: &Path,
-    link: &Path,
-    previous: Option<bool>,
-) -> io::Result<()> {
-    if previous != Some(true) {
-        scheduler.register(exe, previous.is_some())?;
+fn enable(scheduler: &Scheduler, exe: &Path, link: &Path, previous: TaskStatus) -> io::Result<()> {
+    let active = TaskStatus::Current { enabled: true };
+    if previous != active {
+        scheduler.register(exe, previous)?;
     }
-    if scheduler.status(exe)? != Some(true) {
+    if scheduler.status(exe)? != active {
         return Err(io::Error::other("Windows did not enable the sign-in task"));
     }
     if owns_link(link, exe)? {
@@ -142,8 +142,11 @@ fn enable(
 pub fn enabled() -> io::Result<bool> {
     let _com = Com::init()?;
     let exe = std::env::current_exe()?;
-    Ok(Scheduler::connect()?.status(&exe)? == Some(true)
-        || (approved() && owns_link(&legacy_path()?, &exe)?))
+    match Scheduler::connect()?.status(&exe)? {
+        TaskStatus::Current { enabled: true } => Ok(true),
+        TaskStatus::OtherInstall => Ok(false),
+        _ => Ok(approved() && owns_link(&legacy_path()?, &exe)?),
+    }
 }
 
 pub fn set_enabled(enabled: bool) -> io::Result<()> {
@@ -155,7 +158,7 @@ pub fn set_enabled(enabled: bool) -> io::Result<()> {
     let legacy = owns_link(&link, &exe)?;
     if enabled {
         enable(&scheduler, &exe, &link, previous)?;
-    } else if previous == Some(true) || (legacy && approved()) {
+    } else if previous == (TaskStatus::Current { enabled: true }) || (legacy && approved()) {
         scheduler.remove(&exe)?;
         if legacy {
             std::fs::remove_file(link)?;

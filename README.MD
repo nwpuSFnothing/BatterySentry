@@ -20,7 +20,7 @@ BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 
 
 在 **设置 → Windows 集成 → 登录时启动** 开启或关闭。开启后，Windows 任务计划程序在当前用户登录约 5 秒后以普通权限运行 `BatterySentry.exe --background`，不弹出主窗口。关闭会删除本程序的登录任务，不中断当前进程。实际显示时间还取决于系统和任务栏是否就绪。
 
-旧版已启用的启动快捷方式在首次运行同路径新版时自动迁移。需要移动 EXE 时，请先在原位置关闭自启，再从新位置开启。可在 `taskschd.msc` 的任务计划程序库中查找 `BatterySentry_AutoStart_` 开头的任务。原理见[四种 Windows 自启动方式](docs/blog/windows-autostart.md)。
+旧版已启用的启动快捷方式在首次运行同路径新版时自动迁移。若把程序移到新目录，或换用另一个版本，请从新位置启动并手动打开「登录时启动」：已有的 BatterySentry 自启任务会更新到当前路径，即使旧程序已删除也可以接管。读取设置或关闭开关不会改动指向其他安装的任务；无关的同名任务也不会被覆盖。可在 `taskschd.msc` 的任务计划程序库中查找 `BatterySentry_AutoStart_` 开头的任务。原理见[四种 Windows 自启动方式](docs/blog/windows-autostart.md)。
 
 ## 支持的设备
 
@@ -52,7 +52,7 @@ BatterySentry 是基于 Rust、Win32 和 Direct2D/DirectWrite 的 Windows 10/11 
 | `crates/battery-ipc/` | 父子进程本地管道协议、版本和帧大小校验 |
 | `crates/battery-ui/` | 独立 egui CPU 窗口，提供宿主连接模式和离线预览模式 |
 | `src/taskbar.rs`、`src/taskbar/` | 原生任务栏布局与 Direct2D/DirectWrite 软件绘制 |
-| `assets/`、`images/` | 构建资源和说明截图 |
+| `assets/`、`images/` | 构建资源和说明截图；两个 EXE 共用 `assets/BatterySentry.ico`，可用 `scripts/render-app-icon.ps1` 重新生成 |
 | `docs/`、`licenses/` | 维护指南、架构记录和许可 |
 | `scripts/package-portable.ps1` | 构建双 EXE 和归档应用许可，生成便携 ZIP |
 | `scripts/package-devices.ps1` | 独立校验和打包设备库 |
@@ -83,7 +83,7 @@ cargo build --release --locked
 - 关闭主窗口、Alt+F4 或设备页 Esc 只退出前台。任务栏仍由宿主绘制，单击刷新、双击开关或还原、右击打开或还原。
 - 右上角“设置”可以修改刷新周期、查看当前设备库并重载 EXE 旁的 `devices/`。设置页显示当前宿主内的生效版本（从 `#1` 开始）。重载成功递增版本；校验失败保留原设备库和版本，修复后可再次重载。设置页的“退出 BatterySentry”或主程序 `--quit` 停止整个应用。`--quit` 等待同一安装、同一桌面的宿主退出并确认退出码；没有宿主时直接成功，无法确认退出时返回非零，不强制结束宿主。PowerShell 脚本可用 `Start-Process .\BatterySentry.exe -ArgumentList '--quit' -Wait -PassThru` 检查 `ExitCode`。
 - 宿主将刷新周期、托盘开关和普通窗口的客户区逻辑尺寸保存到 `%LOCALAPPDATA%\BatterySentry\settings.toml`。没有 TOML 时使用默认值，不读取或迁移旧 `settings.ini`。现有 TOML 损坏时本次启动使用默认值，但不会自动覆盖原文件；可修复或移走该文件后重启。最小化和最大化不覆盖正常尺寸，关窗前会尽力提交最后一次调整。
-- 缺少前台 EXE 或启动握手失败时，宿主提示错误并继续监控。恢复同版本前台文件后，从任务栏重新打开即可。其他安装路径的自启任务不会被接管；如需迁移，请先在原位置关闭自启。
+- 缺少前台 EXE 或启动握手失败时，宿主提示错误并继续监控。恢复同版本前台文件后，从任务栏重新打开即可。
 
 ### CPU 主窗口预览（开发用）
 
@@ -97,7 +97,9 @@ cargo run --release --locked -p battery-ui -- --smoke-test
 
 ## 界面
 
-以下为旧版本历史截图。当前设置入口在主窗口右上角。
+主窗口采用 Fluent 风格，跟随 Windows 浅色／深色模式。设备页右上方可刷新电量，紧凑列表用文字区分充电、低电量、缓存和过期状态；只有实时的百分比读数才显示电量条。设置入口在窗口右上角，刷新间隔、Windows 集成、设备包和后台监控分别分组。关闭窗口不影响原生任务栏电量显示。
+
+以下为旧版本历史截图。
 
 - 主界面
 
